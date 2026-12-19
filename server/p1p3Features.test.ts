@@ -527,3 +527,114 @@ test('P3 Deepening: End-to-end StorageProvider upload/download/delete, strict of
     await srv.close();
   }
 });
+
+test('Horizon Phase: CNPJ/CNAE connector (BrasilAPI + ReceitaWS fallback + cache) and PostgreSQL DDL adapter', async () => {
+  const { lookupCnpj, clearCnpjLookupCache } = await import('./connectors/cnpj.ts');
+  const { dbAdapter, generatePostgresDdl } = await import('./dbAdapter.ts');
+
+  clearCnpjLookupCache();
+
+  // 1. Invalid CNPJ rejected locally without network call
+  const invalid = await lookupCnpj('11.111.111/1111-11');
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) assert.equal(invalid.status, 422);
+
+  // 2. BrasilAPI primary success + cache hit on second call
+  let calls = 0;
+  const mockBrasilApi = async (url: string) => {
+    calls += 1;
+    assert.ok(url.includes('brasilapi.com.br/api/cnpj/v1/11222333000181'));
+    return new Response(
+      JSON.stringify({
+        razao_social: 'ALPHA CONTABILIDADE LTDA',
+        nome_fantasia: 'ALPHA CONTABIL',
+        natureza_juridica: '206-2 - Sociedade Empresária Limitada',
+        cnae_fiscal: 6920601,
+        cnae_fiscal_descricao: 'Atividades de contabilidade',
+        cnaes_secundarios: [{ codigo: 6920602, descricao: 'Consultoria contábil' }],
+        data_inicio_atividade: '2020-01-15',
+        email: 'CONTATO@ALPHA.COM.BR',
+        ddd_telefone_1: '1133334444',
+        porte: 'MICRO EMPRESA',
+        opcao_pelo_simples: true,
+        opcao_pelo_mei: false,
+        descricao_situacao_cadastral: 'ATIVA',
+        descricao_tipo_de_logradouro: 'AVENIDA',
+        logradouro: 'PAULISTA',
+        numero: '1000',
+        bairro: 'BELA VISTA',
+        municipio: 'SAO PAULO',
+        uf: 'SP',
+        cep: '01310100',
+        qsa: [{ nome_socio: 'MARIA SILVA', qualificacao_socio: 'Sócia-Administradora', data_entrada_sociedade: '2020-01-15' }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const first = await lookupCnpj('11.222.333/0001-81', mockBrasilApi);
+  assert.equal(first.ok, true);
+  if (first.ok) {
+    assert.equal(first.data.source, 'brasilapi');
+    assert.equal(first.data.cached, false);
+    assert.equal(first.data.legal_name, 'ALPHA CONTABILIDADE LTDA');
+    assert.equal(first.data.suggested_tax_regime, 'SIMPLES');
+    assert.equal(first.data.partners.length, 1);
+  }
+  const second = await lookupCnpj('11222333000181', mockBrasilApi);
+  assert.equal(second.ok, true);
+  if (second.ok) assert.equal(second.data.cached, true);
+  assert.equal(calls, 1);
+
+  // 3. Fallback to ReceitaWS when BrasilAPI fails
+  clearCnpjLookupCache();
+  const mockFallback = async (url: string) => {
+    if (url.includes('brasilapi.com.br')) {
+      return new Response('unavailable', { status: 503 });
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'OK',
+        nome: 'BETA SERVICOS SA',
+        fantasia: 'BETA',
+        natureza_juridica: '205-4 - Sociedade Anônima Fechada',
+        atividade_principal: [{ code: '62.01-5-01', text: 'Desenvolvimento de software' }],
+        atividades_secundarias: [],
+        abertura: '10/05/2018',
+        email: 'fin@beta.com',
+        telefone: '(11) 4000-1000',
+        porte: 'DEMAIS',
+        situacao: 'ATIVA',
+        logradouro: 'RUA AUGUSTA',
+        numero: '500',
+        municipio: 'SAO PAULO',
+        uf: 'SP',
+        cep: '01304-000',
+        qsa: [{ nome: 'JOAO SOUZA', qual: 'Diretor' }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+  const fb = await lookupCnpj('11.222.333/0001-81', mockFallback);
+  assert.equal(fb.ok, true);
+  if (fb.ok) {
+    assert.equal(fb.data.source, 'receitaws');
+    assert.equal(fb.data.legal_name, 'BETA SERVICOS SA');
+    assert.equal(fb.data.suggested_tax_regime, 'PRESUMIDO');
+  }
+
+  // 4. DatabaseAdapter & PostgreSQL DDL exporter
+  assert.equal(dbAdapter.dialect, 'sqlite');
+  assert.equal(await dbAdapter.ping(), true);
+  const tables = await dbAdapter.listTables();
+  assert.ok(tables.includes('tenants'));
+  assert.ok(tables.includes('clients'));
+  assert.ok(tables.includes('audit_logs'));
+
+  const pgDdl = generatePostgresDdl();
+  assert.ok(pgDdl.includes('CREATE TABLE IF NOT EXISTS'));
+  assert.ok(pgDdl.includes('CREATE INDEX IF NOT EXISTS'));
+  assert.ok(pgDdl.includes('trg_audit_logs_no_update'));
+  assert.ok(pgDdl.includes('trg_audit_logs_no_delete'));
+  assert.ok(pgDdl.includes('LANGUAGE plpgsql'));
+});

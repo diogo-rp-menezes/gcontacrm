@@ -21,6 +21,7 @@ import {
 } from '../db';
 import { singleSafeUpload } from '../upload';
 import { storageProvider, streamStoredDownload } from '../storage';
+import { lookupCnpj } from '../connectors/cnpj';
 import { encryptSecret } from '../crypto';
 import { hashPassword, verifyPassword } from '../nativeServices';
 import { DEMO_DEFAULT_PASSWORD } from '../seed';
@@ -500,6 +501,20 @@ function buildClientHealthSummary(
     last_activity_at: lastActRow?.last_at ?? null,
   });
 }
+
+clientsRouter.get(
+  '/clients/lookup-cnpj/:cnpj',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  async (req: AuthedRequest, res) => {
+    const result = await lookupCnpj(String(req.params.cnpj || ''));
+    if (!result.ok) {
+      sendProblem(res, result.status, 'Consulta CNPJ', result.detail);
+      return;
+    }
+    res.json(result.data);
+  },
+);
 
 clientsRouter.get('/clients/portfolio-health', requireAuth, (req: AuthedRequest, res) => {
   const auth = req.auth!;
