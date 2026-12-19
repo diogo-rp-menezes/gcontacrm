@@ -1,0 +1,1164 @@
+openapi: 3.1.0
+info:
+  title: ContaCRM API
+  version: 1.0.0
+  description: |
+    API do ContaCRM (CRM para escritório de contabilidade). Consumida pelo web e pelo app mobile.
+
+    **Papéis:** `admin`, `employee` e `client_user` (campo `users.role`). O papel **gerente** é um
+    funcionário indicado em `departments.manager_id` e tem acesso total a clientes, documentos,
+    solicitações, chat e obrigações. Apenas `admin` gerencia usuários, departamentos e tipos de solicitação.
+    O campo `x-roles` de cada operação lista quem pode chamá-la (`manager` = gerente).
+
+    **Escopo de dados:** `employee` enxerga os clientes da sua carteira (`client_assignments`, como
+    responsável ou substituto) e, enquanto uma solicitação estiver aberta e atribuída a ele, o cliente
+    dessa solicitação. `client_user` enxerga somente o próprio cliente. O escopo é aplicado no servidor.
+
+    **Erros:** formato RFC 7807 (`application/problem+json`). Todas as rotas, exceto `/auth/*`, podem
+    responder 401, 403 e 429; só os erros específicos de cada rota são listados.
+
+    **Convenções:** JSON UTF-8, datas ISO 8601, campos em snake_case, paginação por `page` e `per_page`,
+    ordenação por `sort` (prefixo `-` para decrescente). POSTs críticos aceitam o header `Idempotency-Key`.
+
+    **CNPJ alfanumérico:** `document` é texto. CNPJ tem 14 caracteres (12 alfanuméricos + 2 dígitos
+    verificadores) e CPF tem 11 dígitos. Confirme a regra de validação vigente na norma da RFB.
+servers:
+  - url: https://api.exemplo.com.br/api/v1
+    description: Produção
+  - url: http://localhost:3000/api/v1
+    description: Local
+security:
+  - bearerAuth: []
+tags:
+  - { name: Auth }
+  - { name: Clientes }
+  - { name: Documentos }
+  - { name: Tipos de solicitação }
+  - { name: Solicitações }
+  - { name: Escritório }
+  - { name: Obrigações }
+  - { name: Notificações }
+  - { name: Auditoria e painel }
+
+paths:
+  /auth/google:
+    post:
+      tags: [Auth]
+      summary: Login com Google (id_token)
+      description: Valida o id_token do Google. Se o usuário tem 2FA ativo, devolve `requires_2fa=true` e um token de pré-sessão.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoogleLogin' }
+      responses:
+        '200': { description: Sessão ou pré-sessão, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Valida o código TOTP
+      x-roles: [pré-sessão]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpVerify' }
+      responses:
+        '200': { description: Sessão completa, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Renova o access token (refresh token rotativo)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshInput' }
+      responses:
+        '200': { description: Novos tokens, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoga o refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshInput' }
+      responses:
+        '204': { description: Sessão encerrada }
+  /me:
+    get:
+      tags: [Auth]
+      summary: Perfil e permissões do usuário logado
+      responses:
+        '200': { description: Perfil, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+
+  /clients:
+    get:
+      tags: [Clientes]
+      summary: Listar clientes (já filtrados pela carteira do usuário)
+      x-roles: [admin, manager, employee]
+      parameters:
+        - { $ref: '#/components/parameters/Q' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+        - { $ref: '#/components/parameters/Sort' }
+        - { name: tax_regime, in: query, schema: { $ref: '#/components/schemas/TaxRegime' } }
+        - { name: status, in: query, schema: { type: string, enum: [active, inactive] } }
+        - { name: scope, in: query, description: 'all só é aceito para admin e gerente.', schema: { type: string, enum: [mine, all], default: mine } }
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Client' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Clientes]
+      summary: Criar cliente
+      description: Se quem cria é `employee`, ele é registrado como responsável do cliente no seu departamento.
+      x-roles: [admin, manager, employee]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientInput' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/Client' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /clients/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Clientes]
+      summary: Detalhe do cliente
+      x-roles: [admin, manager, employee, client_user]
+      responses:
+        '200': { description: Cliente, content: { application/json: { schema: { $ref: '#/components/schemas/Client' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Clientes]
+      summary: Atualizar cliente
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientInput' }
+      responses:
+        '200': { description: Atualizado, content: { application/json: { schema: { $ref: '#/components/schemas/Client' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Clientes]
+      summary: Inativar cliente (soft delete)
+      description: Mantém solicitações e auditoria. Retorna 409 se houver solicitações abertas.
+      x-roles: [admin, manager, employee]
+      responses:
+        '204': { description: Inativado }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /clients/{id}/partners:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Clientes]
+      summary: Listar sócios (QSA)
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Sócios, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Partner' } } } } }
+    post:
+      tags: [Clientes]
+      summary: Adicionar sócio
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerInput' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/Partner' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /clients/{id}/partners/{partner_id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+      - { name: partner_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Clientes]
+      summary: Atualizar sócio
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerInput' }
+      responses:
+        '200': { description: Atualizado, content: { application/json: { schema: { $ref: '#/components/schemas/Partner' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Clientes]
+      summary: Remover sócio
+      x-roles: [admin, manager, employee]
+      responses:
+        '204': { description: Removido }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /clients/{id}/assignments:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Clientes]
+      summary: Carteira do cliente (responsável e substituto por departamento)
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Vínculos, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Assignment' } } } } }
+    put:
+      tags: [Clientes]
+      summary: Definir a carteira do cliente
+      description: Substitui todos os vínculos. No máximo um responsável por departamento. Registra em auditoria.
+      x-roles: [admin, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
+      responses:
+        '200': { description: Vínculos atualizados, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Assignment' } } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /clients/{id}/drive-link:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Documentos]
+      summary: Pasta do Drive vinculada
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Vínculo, content: { application/json: { schema: { $ref: '#/components/schemas/DriveLink' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Documentos]
+      summary: Vincular ou alterar a pasta do Drive
+      description: Valida que a conta de serviço consegue acessar a pasta informada.
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DriveLinkInput' }
+      responses:
+        '200': { description: Vinculada, content: { application/json: { schema: { $ref: '#/components/schemas/DriveLink' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /clients/{id}/permissions:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Documentos]
+      summary: Permissões do cliente sobre os documentos
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Permissões, content: { application/json: { schema: { $ref: '#/components/schemas/ClientPermissions' } } } }
+    put:
+      tags: [Documentos]
+      summary: Definir permissões (RBAC de documentos)
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientPermissions' }
+      responses:
+        '200': { description: Atualizadas, content: { application/json: { schema: { $ref: '#/components/schemas/ClientPermissions' } } } }
+  /clients/{id}/documents:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Documentos]
+      summary: Listar arquivos e pastas
+      description: Exige `can_view` quando chamado por `client_user`.
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { name: folder_id, in: query, description: 'Subpasta; padrão é a raiz vinculada.', schema: { type: string } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+      responses:
+        '200':
+          description: Itens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/DocumentItem' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Documentos]
+      summary: Enviar arquivo
+      description: Exige `can_upload` quando chamado por `client_user`. Tamanho máximo configurável (padrão 50 MB).
+      x-roles: [admin, manager, employee, client_user]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                folder_id: { type: string }
+      responses:
+        '201': { description: Enviado, content: { application/json: { schema: { $ref: '#/components/schemas/DocumentItem' } } } }
+        '413': { description: Arquivo grande demais, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '415': { description: Tipo de arquivo não permitido, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /clients/{id}/folders:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [Documentos]
+      summary: Criar pasta
+      description: Exige `can_create_folder` quando chamado por `client_user`.
+      x-roles: [admin, manager, employee, client_user]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parent_folder_id: { type: string }
+      responses:
+        '201': { description: Criada, content: { application/json: { schema: { $ref: '#/components/schemas/DocumentItem' } } } }
+  /documents/{file_id}:
+    delete:
+      tags: [Documentos]
+      summary: Excluir arquivo ou pasta
+      description: Exige `can_delete` quando chamado por `client_user`. Registra em auditoria.
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { name: file_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Excluído }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /request-types:
+    get:
+      tags: [Tipos de solicitação]
+      summary: Listar tipos com seus campos
+      description: '`client_user` vê apenas os tipos ativos.'
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { name: active, in: query, schema: { type: boolean } }
+      responses:
+        '200': { description: Tipos, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/RequestType' } } } } }
+    post:
+      tags: [Tipos de solicitação]
+      summary: Criar tipo de solicitação
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestTypeInput' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/RequestType' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /request-types/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Tipos de solicitação]
+      summary: Detalhe do tipo
+      x-roles: [admin, manager, employee, client_user]
+      responses:
+        '200': { description: Tipo, content: { application/json: { schema: { $ref: '#/components/schemas/RequestType' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Tipos de solicitação]
+      summary: Atualizar tipo e campos
+      description: Solicitações já abertas mantêm o schema original (`type_snapshot`).
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestTypeInput' }
+      responses:
+        '200': { description: Atualizado, content: { application/json: { schema: { $ref: '#/components/schemas/RequestType' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Tipos de solicitação]
+      summary: Excluir tipo
+      description: Retorna 409 se existirem solicitações desse tipo. Nesse caso, desative o tipo.
+      x-roles: [admin]
+      responses:
+        '204': { description: Excluído }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /requests:
+    get:
+      tags: [Solicitações]
+      summary: Listar solicitações (escopo por papel)
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { $ref: '#/components/parameters/Q' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+        - { $ref: '#/components/parameters/Sort' }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RequestStatus' } }
+        - { name: client_id, in: query, schema: { type: string, format: uuid } }
+        - { name: department_id, in: query, schema: { type: string, format: uuid } }
+        - { name: assignee_id, in: query, schema: { type: string, format: uuid } }
+        - { name: sla_status, in: query, schema: { $ref: '#/components/schemas/SlaStatus' } }
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Request' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Solicitações]
+      summary: Abrir solicitação (roteada automaticamente)
+      description: |
+        Valida `data` contra os campos do tipo. Roteamento: 1) responsável do cliente no departamento do
+        tipo (`client_assignments`), se ativo; 2) substituto; 3) funcionário ativo do departamento com
+        menos solicitações abertas; 4) gerente do departamento. Calcula `due_at` pelo SLA do tipo,
+        grava o evento `assigned` e notifica o responsável.
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestCreate' }
+      responses:
+        '201': { description: Criada, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /requests/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Solicitações]
+      summary: Detalhe com dados e linha do tempo
+      x-roles: [admin, manager, employee, client_user]
+      responses:
+        '200':
+          description: Solicitação
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Request' }
+                  - type: object
+                    properties:
+                      events: { type: array, items: { $ref: '#/components/schemas/RequestEvent' } }
+                      attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Solicitações]
+      summary: Alterar status, prioridade ou responsável
+      description: |
+        Transições válidas: OPEN → IN_PROGRESS → WAITING_CLIENT → DONE, e CANCELLED a partir de qualquer
+        estado aberto. WAITING_CLIENT pausa o SLA. Reatribuir concede ao novo responsável acesso ao cliente
+        enquanto a solicitação estiver aberta. Gera notificações.
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestUpdate' }
+      responses:
+        '200': { description: Atualizada, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /requests/{id}/messages:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    get:
+      tags: [Solicitações]
+      summary: Histórico do chat
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { name: after, in: query, description: 'Retorna mensagens posteriores a este ISO 8601 (polling).', schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/PerPage' }
+      responses:
+        '200': { description: Mensagens, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Message' } } } } }
+    post:
+      tags: [Solicitações]
+      summary: Enviar mensagem
+      description: Grava no banco (fonte da verdade), espelha no space do Google Chat e notifica o outro lado.
+      x-roles: [admin, manager, employee, client_user]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MessageInput' }
+      responses:
+        '201': { description: Enviada, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /requests/{id}/attachments:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [Solicitações]
+      summary: Anexar arquivo (armazenado no Drive)
+      x-roles: [admin, manager, employee, client_user]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                field_key: { type: string, description: 'Campo do tipo file ao qual o anexo pertence.' }
+      responses:
+        '201': { description: Anexado, content: { application/json: { schema: { $ref: '#/components/schemas/Attachment' } } } }
+  /requests/{id}/meet:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [Solicitações]
+      summary: Criar reunião no Google Meet
+      x-roles: [admin, manager, employee]
+      responses:
+        '201':
+          description: Link da reunião
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meet_url: { type: string, format: uri }
+                  starts_at: { type: string, format: date-time }
+
+  /departments:
+    get:
+      tags: [Escritório]
+      summary: Listar departamentos
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Departamentos, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Department' } } } } }
+    post:
+      tags: [Escritório]
+      summary: Criar departamento
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepartmentInput' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/Department' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /departments/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    put:
+      tags: [Escritório]
+      summary: Atualizar departamento
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepartmentInput' }
+      responses:
+        '200': { description: Atualizado, content: { application/json: { schema: { $ref: '#/components/schemas/Department' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Escritório]
+      summary: Excluir departamento
+      description: Retorna 409 se houver funcionários, tipos de solicitação ou vínculos de carteira.
+      x-roles: [admin]
+      responses:
+        '204': { description: Excluído }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /employees:
+    get:
+      tags: [Escritório]
+      summary: Listar funcionários
+      x-roles: [admin, manager, employee]
+      parameters:
+        - { name: department_id, in: query, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Employee' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Escritório]
+      summary: Criar funcionário
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeInput' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/Employee' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /employees/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    put:
+      tags: [Escritório]
+      summary: Atualizar funcionário (inclui ausência)
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeInput' }
+      responses:
+        '200': { description: Atualizado, content: { application/json: { schema: { $ref: '#/components/schemas/Employee' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Escritório]
+      summary: Inativar funcionário
+      description: Retorna 409 se ele ainda tiver carteira ou solicitações abertas. Transfira antes.
+      x-roles: [admin]
+      responses:
+        '204': { description: Inativado }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /employees/{id}/portfolio/transfer:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    post:
+      tags: [Escritório]
+      summary: Transferir toda a carteira para outro funcionário
+      description: Operação única e auditada. Move responsabilidades de `client_assignments` do funcionário de origem, respeitando o departamento.
+      x-roles: [admin, manager]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortfolioTransfer' }
+      responses:
+        '200':
+          description: Resultado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transferred: { type: integer }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /obligation-templates:
+    get:
+      tags: [Obrigações]
+      summary: Listar modelos de obrigação
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Modelos, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ObligationTemplate' } } } } }
+    post:
+      tags: [Obrigações]
+      summary: Criar modelo de obrigação
+      x-roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObligationTemplate' }
+      responses:
+        '201': { description: Criado, content: { application/json: { schema: { $ref: '#/components/schemas/ObligationTemplate' } } } }
+  /obligations:
+    get:
+      tags: [Obrigações]
+      summary: Calendário de obrigações (escopo por papel)
+      x-roles: [admin, manager, employee, client_user]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: client_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, done, late] } }
+      responses:
+        '200': { description: Obrigações, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Obligation' } } } } }
+  /obligations/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    patch:
+      tags: [Obrigações]
+      summary: Marcar como cumprida ou pendente
+      x-roles: [admin, manager, employee]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [pending, done] }
+      responses:
+        '200': { description: Atualizada, content: { application/json: { schema: { $ref: '#/components/schemas/Obligation' } } } }
+
+  /notifications:
+    get:
+      tags: [Notificações]
+      summary: Listar notificações do usuário
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+      responses:
+        '200':
+          description: Notificações
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+                  unread_count: { type: integer }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+  /notifications/{id}/read:
+    parameters:
+      - { $ref: '#/components/parameters/Id' }
+    patch:
+      tags: [Notificações]
+      summary: Marcar como lida
+      responses:
+        '204': { description: Marcada }
+  /devices:
+    post:
+      tags: [Notificações]
+      summary: Registrar token de push (app mobile)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceInput' }
+      responses:
+        '204': { description: Registrado }
+
+  /audit-logs:
+    get:
+      tags: [Auditoria e painel]
+      summary: Consultar auditoria
+      x-roles: [admin]
+      parameters:
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: entity_type, in: query, schema: { type: string } }
+        - { name: entity_id, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+      responses:
+        '200':
+          description: Registros
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+  /dashboard:
+    get:
+      tags: [Auditoria e painel]
+      summary: Dados do painel (escopo da carteira)
+      x-roles: [admin, manager, employee]
+      responses:
+        '200': { description: Indicadores, content: { application/json: { schema: { $ref: '#/components/schemas/Dashboard' } } } }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Q: { name: q, in: query, description: Busca textual, schema: { type: string } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    PerPage: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Sort: { name: sort, in: query, description: 'Campo; prefixo - para decrescente. Ex.: -created_at', schema: { type: string } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 64 } }
+  responses:
+    Unauthorized: { description: Não autenticado, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    NotFound: { description: Não encontrado ou fora do escopo do usuário, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Conflict: { description: Conflito (duplicidade, vínculos ou estado inválido), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Unprocessable: { description: Erro de validação, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+    PageMeta:
+      type: object
+      properties:
+        total: { type: integer }
+        page: { type: integer }
+        per_page: { type: integer }
+    GoogleLogin:
+      type: object
+      required: [id_token]
+      properties:
+        id_token: { type: string }
+    TotpVerify:
+      type: object
+      required: [pre_session_token, code]
+      properties:
+        pre_session_token: { type: string }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    RefreshInput:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    AuthResult:
+      type: object
+      properties:
+        requires_2fa: { type: boolean }
+        pre_session_token: { type: string, description: 'Presente quando requires_2fa=true.' }
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, description: 'Segundos (900).' }
+    Me:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { type: string, enum: [admin, employee, client_user] }
+        is_manager: { type: boolean }
+        employee_id: { type: [string, 'null'], format: uuid }
+        client_id: { type: [string, 'null'], format: uuid }
+        totp_enabled: { type: boolean }
+    TaxRegime: { type: string, enum: [MEI, SIMPLES, PRESUMIDO, REAL, PF] }
+    Address:
+      type: object
+      properties:
+        cep: { type: string }
+        logradouro: { type: string }
+        numero: { type: string }
+        complemento: { type: string }
+        bairro: { type: string }
+        cidade: { type: string }
+        uf: { type: string, minLength: 2, maxLength: 2 }
+        ibge: { type: string }
+    ClientInput:
+      type: object
+      required: [document_type, document, legal_name, tax_regime, email]
+      properties:
+        document_type: { type: string, enum: [CNPJ, CPF] }
+        document: { type: string, minLength: 11, maxLength: 14, pattern: '^[A-Z0-9]{11,14}$', description: 'CPF: 11 dígitos. CNPJ: 14 caracteres alfanuméricos. Sem máscara.' }
+        legal_name: { type: string }
+        trade_name: { type: string }
+        tax_regime: { $ref: '#/components/schemas/TaxRegime' }
+        company_size: { type: string, enum: [MEI, ME, EPP, MEDIO, GRANDE] }
+        legal_nature: { type: string, description: Código da natureza jurídica }
+        main_cnae: { type: string, example: '1091-1/02' }
+        secondary_cnaes: { type: array, items: { type: string } }
+        state_registration: { type: string }
+        municipal_registration: { type: string }
+        opened_at: { type: string, format: date }
+        email: { type: string, format: email }
+        phone: { type: string }
+        address: { $ref: '#/components/schemas/Address' }
+        notes: { type: string }
+    Client:
+      allOf:
+        - { $ref: '#/components/schemas/ClientInput' }
+        - type: object
+          properties:
+            id: { type: string, format: uuid, readOnly: true }
+            status: { type: string, enum: [active, inactive] }
+            assignments: { type: array, items: { $ref: '#/components/schemas/Assignment' }, readOnly: true }
+            created_at: { type: string, format: date-time, readOnly: true }
+            updated_at: { type: string, format: date-time, readOnly: true }
+    PartnerInput:
+      type: object
+      required: [name, cpf]
+      properties:
+        name: { type: string }
+        cpf: { type: string }
+        role: { type: string }
+        share_pct: { type: number, minimum: 0, maximum: 100 }
+    Partner:
+      allOf:
+        - { $ref: '#/components/schemas/PartnerInput' }
+        - type: object
+          properties:
+            id: { type: string, format: uuid, readOnly: true }
+    Assignment:
+      type: object
+      required: [department_id, employee_id]
+      properties:
+        department_id: { type: string, format: uuid }
+        employee_id: { type: string, format: uuid }
+        backup_employee_id: { type: [string, 'null'], format: uuid }
+    DriveLinkInput:
+      type: object
+      required: [folder_url]
+      properties:
+        folder_url: { type: string, format: uri }
+        mode: { type: string, enum: [proxy, direct], default: proxy }
+    DriveLink:
+      allOf:
+        - { $ref: '#/components/schemas/DriveLinkInput' }
+        - type: object
+          properties:
+            drive_folder_id: { type: string }
+            linked_by: { type: string, format: uuid }
+            linked_at: { type: string, format: date-time }
+    ClientPermissions:
+      type: object
+      properties:
+        can_view: { type: boolean }
+        can_upload: { type: boolean }
+        can_create_folder: { type: boolean }
+        can_delete: { type: boolean }
+    DocumentItem:
+      type: object
+      properties:
+        id: { type: string, description: ID do arquivo no Drive }
+        name: { type: string }
+        mime_type: { type: string }
+        size: { type: integer }
+        is_folder: { type: boolean }
+        modified_at: { type: string, format: date-time }
+        uploaded_by: { type: string }
+    RequestStatus: { type: string, enum: [OPEN, IN_PROGRESS, WAITING_CLIENT, DONE, CANCELLED] }
+    SlaStatus: { type: string, enum: [on_time, at_risk, late, paused] }
+    FieldType: { type: string, enum: [text, textarea, number, date, file, select, checkbox] }
+    RequestTypeField:
+      type: object
+      required: [key, label, field_type]
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]*$' }
+        label: { type: string }
+        field_type: { $ref: '#/components/schemas/FieldType' }
+        options: { type: array, items: { type: string }, description: 'Obrigatório quando field_type=select.' }
+        required: { type: boolean, default: false }
+        position: { type: integer }
+        validation: { type: object, additionalProperties: true }
+    RequestTypeInput:
+      type: object
+      required: [name, department_id, sla_days, fields]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        department_id: { type: string, format: uuid }
+        sla_days: { type: integer, minimum: 1 }
+        active: { type: boolean, default: true }
+        fields: { type: array, items: { $ref: '#/components/schemas/RequestTypeField' } }
+    RequestType:
+      allOf:
+        - { $ref: '#/components/schemas/RequestTypeInput' }
+        - type: object
+          properties:
+            id: { type: string, format: uuid, readOnly: true }
+    RequestCreate:
+      type: object
+      required: [client_id, request_type_id, data]
+      properties:
+        client_id: { type: string, format: uuid, description: 'Ignorado para client_user (usa o próprio cliente).' }
+        request_type_id: { type: string, format: uuid }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH], default: NORMAL }
+        data: { type: object, additionalProperties: true, description: 'Chaves = key dos campos do tipo.' }
+    RequestUpdate:
+      type: object
+      properties:
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH] }
+        assignee_id: { type: string, format: uuid }
+    Request:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        protocol: { type: string, example: 2026-000123 }
+        client_id: { type: string, format: uuid }
+        request_type_id: { type: string, format: uuid }
+        department_id: { type: string, format: uuid }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH] }
+        due_at: { type: string, format: date-time }
+        sla_status: { $ref: '#/components/schemas/SlaStatus' }
+        data: { type: object, additionalProperties: true }
+        type_snapshot: { type: object, additionalProperties: true }
+        google_chat_space: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        closed_at: { type: [string, 'null'], format: date-time }
+    RequestEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [created, assigned, reassigned, status_changed, message] }
+        actor_user_id: { type: string, format: uuid }
+        payload: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    Attachment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        drive_file_id: { type: string }
+        name: { type: string }
+        mime: { type: string }
+        size: { type: integer }
+        uploaded_by: { type: string, format: uuid }
+    MessageInput:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 4000 }
+    Message:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        sender_user_id: { type: string, format: uuid }
+        sender_name: { type: string }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        read_at: { type: [string, 'null'], format: date-time }
+    DepartmentInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        manager_id: { type: [string, 'null'], format: uuid }
+        active: { type: boolean, default: true }
+    Department:
+      allOf:
+        - { $ref: '#/components/schemas/DepartmentInput' }
+        - type: object
+          properties:
+            id: { type: string, format: uuid, readOnly: true }
+    EmployeeInput:
+      type: object
+      required: [name, email, department_id]
+      properties:
+        name: { type: string }
+        email: { type: string, format: email, description: E-mail Google Workspace }
+        department_id: { type: string, format: uuid }
+        absent: { type: boolean, default: false, description: 'Ausente ou afastado; evita novas atribuições.' }
+        max_concurrent: { type: [integer, 'null'] }
+        active: { type: boolean, default: true }
+    Employee:
+      allOf:
+        - { $ref: '#/components/schemas/EmployeeInput' }
+        - type: object
+          properties:
+            id: { type: string, format: uuid, readOnly: true }
+            is_manager: { type: boolean, readOnly: true }
+            open_requests: { type: integer, readOnly: true }
+    PortfolioTransfer:
+      type: object
+      required: [to_employee_id]
+      properties:
+        to_employee_id: { type: string, format: uuid }
+        reason: { type: string }
+    ObligationTemplate:
+      type: object
+      required: [code, name, due_rule, regimes]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        code: { type: string, example: DAS }
+        name: { type: string }
+        due_rule:
+          type: object
+          properties:
+            day: { type: integer, minimum: 1, maximum: 31 }
+            frequency: { type: string, enum: [monthly, quarterly, yearly] }
+            business_day_adjust: { type: string, enum: [none, previous, next] }
+        regimes: { type: array, items: { $ref: '#/components/schemas/TaxRegime' } }
+        active: { type: boolean, default: true }
+    Obligation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        competence: { type: string, example: 2026-11 }
+        due_date: { type: string, format: date }
+        status: { type: string, enum: [pending, done, late] }
+        done_at: { type: [string, 'null'], format: date-time }
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string }
+        title: { type: string }
+        body: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string }
+        read_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+    DeviceInput:
+      type: object
+      required: [platform, token]
+      properties:
+        platform: { type: string, enum: [ios, android] }
+        token: { type: string }
+    AuditLog:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actor_user_id: { type: string, format: uuid }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string }
+        before: { type: [object, 'null'], additionalProperties: true }
+        after: { type: [object, 'null'], additionalProperties: true }
+        ip: { type: string }
+        user_agent: { type: string }
+        created_at: { type: string, format: date-time }
+    Dashboard:
+      type: object
+      properties:
+        clients: { type: integer }
+        open_requests: { type: integer }
+        late_requests: { type: integer }
+        load_by_department:
+          type: array
+          items:
+            type: object
+            properties:
+              department_id: { type: string, format: uuid }
+              name: { type: string }
+              open_requests: { type: integer }
+        clients_by_regime: { type: object, additionalProperties: { type: integer } }
+        upcoming_obligations: { type: array, items: { $ref: '#/components/schemas/Obligation' } }
+        recent_activity: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }

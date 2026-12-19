@@ -1,0 +1,8 @@
+{
+  "name": "Remix ContaCRM",
+  "description": "Sistema de CRM para escritório de contabilidade com portal do cliente, cofre de documentos com controle de permissões, solicitações de serviços e calendário automático de obrigações fiscais.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
