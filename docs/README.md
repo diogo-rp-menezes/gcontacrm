@@ -12,6 +12,8 @@ Bem-vindo à base documental técnica, funcional e arquitetural do **ContaCRM** 
    - Perfis de acesso e personas, mapeamento detalhado dos **12 módulos internos do escritório**, **Portal do Cliente** e **2 rotas públicas externas** (`/s/:token` e `/f/:slug`), algoritmos de negócio (roteamento inteligente de demandas, cálculo de SLA em dias úteis, Score de Saúde 360° da carteira, matriz e automação fiscal, validação de CPF e CNPJ alfanumérico padrão RFB 2026, triagem de documentos e formulários, onboarding e importação CSV).
 3. **[03 — Análise Crítica, Pontos Fortes e Roadmap de Melhorias](./03-ANALISE-CRITICA-E-MELHORIAS.md)**
    - Auditoria rigorosa do código-fonte atual: **pontos fortes**, **bugs funcionais identificados** (com localização exata de arquivo e linha), **vulnerabilidades e lacunas de segurança/LGPD**, **gargalos de performance e escalabilidade**, **dívidas técnicas de modularização/DX** e **plano de ação priorizado (P0 a P3)** para continuidade segura do desenvolvimento.
+4. **[04 — Manual Passo a Passo de Testes Funcionais e Técnicos](./04-MANUAL-DE-TESTES-PASSO-A-PASSO.md)**
+   - Roteiro prático com checkboxes cobrindo boot limpo vs. seed, 2FA/sessões, busca CNPJ, pausa real de SLA, WebRTC, cofre recursivo, links públicos com PIN, agenda fiscal, formulários públicos, RBAC/Portal do Cliente e checklist de produção.
 
 ---
 
@@ -61,8 +63,8 @@ npm run build
 NODE_ENV=production npm start
 ```
 
-### Contas de Demonstração Padrão (`server/seed.ts`)
-Quando o banco `data/contacrm.db` está vazio, `seedIfEmpty()` popula automaticamente o dataset de demonstração (senha padrão `ContaCRM@2026` e PIN 2FA demo `123456` enquanto `demo_mode = 1`):
+### Contas de Demonstração Padrão (`npm run db:seed`)
+Por padrão, o ContaCRM inicia com o banco **100% limpo** (`0 usuários`, `demo_mode = 0`), exibindo a tela de **Configuração Inicial**. Para popular o dataset de demonstração em testes locais, execute explicitamente `npm run db:seed` (senha padrão `ContaCRM@2026` e PIN 2FA demo `123456`; para limpar novamente, execute `npm run db:reset`):
 
 | Perfil | Nome | E-mail | Papel / Escopo |
 | :--- | :--- | :--- | :--- |
