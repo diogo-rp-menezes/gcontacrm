@@ -86,3 +86,14 @@ export const createTenantSchema = z.object({
   name: z.string().trim().min(2, 'Nome do escritório é obrigatório.').max(120),
   plan: z.enum(['starter', 'standard', 'enterprise']).optional(),
 });
+
+export const initialSetupSchema = z.object({
+  office_name: z.string().trim().min(2, 'Informe o nome do escritório.').max(120),
+  office_email: z.string().trim().email('Informe um e-mail institucional válido.').optional().or(z.literal('')),
+  admin_name: z.string().trim().min(2, 'Informe o nome do administrador.').max(120),
+  admin_email: z.string().trim().email('Informe um e-mail válido para o administrador.'),
+  password: z
+    .string()
+    .min(8, 'A senha do administrador deve conter no mínimo 8 caracteres.')
+    .max(128, 'A senha deve conter no máximo 128 caracteres.'),
+});

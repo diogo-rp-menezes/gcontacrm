@@ -109,7 +109,7 @@ export function initSchema(): void {
       smtp_pass TEXT NOT NULL DEFAULT '',
       smtp_from TEXT NOT NULL DEFAULT '',
       ical_token TEXT NOT NULL DEFAULT '',
-      demo_mode INTEGER NOT NULL DEFAULT 1,
+      demo_mode INTEGER NOT NULL DEFAULT 0,
       demo_totp_code TEXT DEFAULT '123456',
       updated_at TEXT,
       updated_by TEXT
@@ -758,8 +758,8 @@ export function initSchema(): void {
     `);
   }
 
-  const defaultDemoMode = process.env.NODE_ENV === 'production' ? 0 : 1;
-  const defaultDemoTotp = process.env.NODE_ENV === 'production' ? null : '123456';
+  const defaultDemoMode = 0;
+  const defaultDemoTotp = null;
   db.prepare(
     `INSERT OR IGNORE INTO office_config (
        id, office_name, office_email, default_email_signature, ical_token, demo_mode, demo_totp_code

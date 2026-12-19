@@ -705,3 +705,85 @@ test('Security Hardening: Single-use 30s download tickets and CNPJ lookup RBAC/v
     await srv.close();
   }
 });
+
+test('Clean Production Boot & First-Run Setup: clearDatabaseForProduction yields empty DB, /auth/setup creates initial admin and locks afterwards', async () => {
+  const { clearDatabaseForProduction } = await import('./seed.ts');
+  const srv = await startTestServer();
+  try {
+    clearDatabaseForProduction();
+
+    // 1. Database is truly clean: 0 users, 0 clients, demo_mode = false
+    const setupStatus = (await fetch(`${srv.baseUrl}/auth/setup-status`).then((r) =>
+      r.json(),
+    )) as any;
+    assert.equal(setupStatus.needs_setup, true);
+    assert.equal(setupStatus.demo_mode, false);
+
+    const demoAccs = (await fetch(`${srv.baseUrl}/auth/demo-accounts`).then((r) =>
+      r.json(),
+    )) as any;
+    assert.equal(demoAccs.demo_mode, false);
+    assert.deepEqual(demoAccs.accounts, []);
+
+    // 2. Weak password rejected with RFC 7807 422
+    const weakSetup = await fetch(`${srv.baseUrl}/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        office_name: 'Escritório Real Ltda',
+        admin_name: 'Diogo Admin',
+        admin_email: 'diogo@escritorioreal.com.br',
+        password: '123',
+      }),
+    });
+    assert.equal(weakSetup.status, 422);
+
+    // 3. Valid initial setup creates first admin, sets office_name, keeps demo_mode=0
+    const setupRes = await fetch(`${srv.baseUrl}/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        office_name: 'Escritório Real Ltda',
+        admin_name: 'Diogo Admin',
+        admin_email: 'diogo@escritorioreal.com.br',
+        password: 'ProdPassword!2026',
+      }),
+    });
+    assert.equal(setupRes.status, 201);
+    const setupBody = (await setupRes.json()) as any;
+    assert.ok(setupBody.access_token);
+    assert.equal(setupBody.user.email, 'diogo@escritorioreal.com.br');
+    assert.equal(setupBody.user.role, 'admin');
+
+    // Verify authenticated /me works and /clients is empty (no demo data)
+    const meRes = (await fetch(`${srv.baseUrl}/me`, {
+      headers: { Authorization: `Bearer ${setupBody.access_token}` },
+    }).then((r) => r.json())) as any;
+    assert.equal(meRes.email, 'diogo@escritorioreal.com.br');
+
+    const clientsRes = (await fetch(`${srv.baseUrl}/clients`, {
+      headers: { Authorization: `Bearer ${setupBody.access_token}` },
+    }).then((r) => r.json())) as any;
+    assert.equal(clientsRes.total, 0);
+
+    // 4. Subsequent /auth/setup is permanently locked (409 Conflict)
+    const afterStatus = (await fetch(`${srv.baseUrl}/auth/setup-status`).then((r) =>
+      r.json(),
+    )) as any;
+    assert.equal(afterStatus.needs_setup, false);
+
+    const secondSetup = await fetch(`${srv.baseUrl}/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        office_name: 'Invasor',
+        admin_name: 'Invasor',
+        admin_email: 'invasor@evil.com',
+        password: 'EvilPassword!2026',
+      }),
+    });
+    assert.equal(secondSetup.status, 409);
+  } finally {
+    await srv.close();
+  }
+});

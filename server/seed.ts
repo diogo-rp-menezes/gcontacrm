@@ -1959,7 +1959,7 @@ function ensureSeededSecuritySessions(): void {
   }
 }
 
-export function resetAndReseedDatabase(actor?: { user_id: string; name: string }): void {
+export function clearDatabaseForProduction(): void {
   initSchema();
 
   const clearTx = db.transaction(() => {
@@ -2000,6 +2000,9 @@ export function resetAndReseedDatabase(actor?: { user_id: string; name: string }
     db.prepare(`DELETE FROM departments`).run();
     db.prepare(`DELETE FROM users`).run();
     db.prepare(`DELETE FROM tenants WHERE id != 'default'`).run();
+    db.prepare(
+      `UPDATE office_config SET demo_mode = 0, demo_totp_code = NULL WHERE id = 'default'`,
+    ).run();
   });
 
   clearTx();
@@ -2013,7 +2016,10 @@ export function resetAndReseedDatabase(actor?: { user_id: string; name: string }
       }
     }
   }
+}
 
+export function resetAndReseedDatabase(actor?: { user_id: string; name: string }): void {
+  clearDatabaseForProduction();
   populateDemoDataset();
   ensureSeededSecuritySessions();
 

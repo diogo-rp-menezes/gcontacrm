@@ -6,17 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './server/api';
+import { initSchema } from './server/db';
 import { attachRealtimeServer } from './server/realtime';
 import { startBackgroundScheduler } from './server/scheduler';
-import { seedIfEmpty } from './server/seed';
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
-  // Ensure schema and default demo accounts exist on fresh/cold non-production starts
-  if (!isProd || process.env.ALLOW_PROD_SEED === 'true') {
-    seedIfEmpty();
-  }
+  // Initialize database schema only (clean by default; run `npm run db:seed` for demo data)
+  initSchema();
 
   const app = express();
   const PORT = Number(process.env.PORT || 3000);

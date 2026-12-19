@@ -12,7 +12,7 @@ import {
   type AuthedRequest,
 } from '../auth';
 import { decryptSecret, encryptSecret } from '../crypto';
-import { db, getAuthContextByUserId, newSecureToken, writeAuditLog } from '../db';
+import { db, getAuthContextByUserId, newId, newSecureToken, writeAuditLog } from '../db';
 import {
   buildOtpAuthUri,
   generateTotpQrDataUrl,
@@ -21,7 +21,7 @@ import {
 } from '../nativeServices';
 import { DEMO_DEFAULT_PASSWORD } from '../seed';
 import { disconnectUserSessions } from '../realtime';
-import { loginSchema, validateBody, verify2faSchema } from '../validation';
+import { initialSetupSchema, loginSchema, validateBody, verify2faSchema } from '../validation';
 import { generateTotpSecret, verifyDemoTotpCode, verifyTotpCode } from '../totp';
 import {
   classifySecurityAction,
@@ -58,8 +58,8 @@ function getOfficeAuthSettings(): OfficeAuthSettings {
   if (!row) {
     return {
       office_name: 'ContaCRM Escritório Contábil',
-      demo_mode: !isProd,
-      demo_totp_code: isProd ? null : '123456',
+      demo_mode: false,
+      demo_totp_code: null,
     };
   }
   return {
@@ -68,6 +68,117 @@ function getOfficeAuthSettings(): OfficeAuthSettings {
     demo_totp_code: isProd ? null : row.demo_totp_code?.trim() || null,
   };
 }
+
+authRouter.get('/auth/setup-status', (_req, res) => {
+  const countRow = db.prepare(`SELECT COUNT(*) as c FROM users`).get() as { c: number };
+  const settings = getOfficeAuthSettings();
+  res.json({
+    needs_setup: countRow.c === 0,
+    office_name: settings.office_name,
+    demo_mode: settings.demo_mode,
+  });
+});
+
+authRouter.post('/auth/setup', validateBody(initialSetupSchema), (req, res) => {
+  const { office_name, office_email, admin_name, admin_email, password } = req.body as {
+    office_name: string;
+    office_email?: string;
+    admin_name: string;
+    admin_email: string;
+    password: string;
+  };
+  const normalizedEmail = admin_email.trim().toLowerCase();
+  const effectiveOfficeEmail = (office_email || '').trim().toLowerCase() || normalizedEmail;
+  const nowIso = new Date().toISOString();
+
+  let createdUserId = '';
+  let alreadyInitialized = false;
+
+  const setupTx = db.transaction(() => {
+    const existing = db.prepare(`SELECT COUNT(*) as c FROM users`).get() as { c: number };
+    if (existing.c > 0) {
+      alreadyInitialized = true;
+      return;
+    }
+
+    const userId = newId();
+    const employeeId = newId();
+    const deptContabilId = newId();
+    const deptFiscalId = newId();
+    const deptDpId = newId();
+    const passwordHash = hashPassword(password);
+    const encryptedTotp = encryptSecret(generateTotpSecret());
+
+    db.prepare(
+      `UPDATE tenants SET name = ?, updated_at = ? WHERE id = 'default'`,
+    ).run(office_name, nowIso);
+
+    db.prepare(
+      `UPDATE office_config
+       SET office_name = ?, office_email = ?, demo_mode = 0, demo_totp_code = NULL, updated_at = ?, updated_by = ?
+       WHERE id = 'default'`,
+    ).run(office_name, effectiveOfficeEmail, nowIso, userId);
+
+    db.prepare(
+      `INSERT INTO users (
+         id, office_id, email, name, role, status, password_hash, totp_secret, totp_enabled, ical_token, created_at, updated_at
+       ) VALUES (?, 'default', ?, ?, 'admin', 'active', ?, ?, 0, ?, ?, ?)`,
+    ).run(userId, normalizedEmail, admin_name, passwordHash, encryptedTotp, newSecureToken(18), nowIso, nowIso);
+
+    db.prepare(
+      `INSERT INTO departments (id, office_id, code, name, description, color, active, created_at, updated_at)
+       VALUES (?, 'default', 'CONTABIL', 'Contábil', 'Contabilidade geral e demonstrações', 'amber', 1, ?, ?)`,
+    ).run(deptContabilId, nowIso, nowIso);
+    db.prepare(
+      `INSERT INTO departments (id, office_id, code, name, description, color, active, created_at, updated_at)
+       VALUES (?, 'default', 'FISCAL', 'Fiscal', 'Apuração tributária e obrigações acessórias', 'sky', 1, ?, ?)`,
+    ).run(deptFiscalId, nowIso, nowIso);
+    db.prepare(
+      `INSERT INTO departments (id, office_id, code, name, description, color, active, created_at, updated_at)
+       VALUES (?, 'default', 'DP', 'Departamento Pessoal', 'Folha de pagamento e rotinas trabalhistas', 'emerald', 1, ?, ?)`,
+    ).run(deptDpId, nowIso, nowIso);
+
+    db.prepare(
+      `INSERT INTO employees (id, user_id, name, email, department_id, role_title, active, view_all_scope, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'Administrador', 1, 1, ?, ?)`,
+    ).run(employeeId, userId, admin_name, normalizedEmail, deptContabilId, nowIso, nowIso);
+
+    db.prepare(`UPDATE departments SET manager_id = ? WHERE id = ?`).run(employeeId, deptContabilId);
+
+    writeAuditLog({
+      actorUserId: userId,
+      actorName: admin_name,
+      officeId: 'default',
+      action: 'system.initial_setup',
+      entityType: 'office',
+      entityId: 'default',
+      after: { office_name, admin_email: normalizedEmail, demo_mode: false },
+      ip: req.ip,
+      userAgent: String(req.headers['user-agent'] || 'ContaCRM-Web'),
+    });
+
+    createdUserId = userId;
+  });
+
+  setupTx.immediate();
+
+  if (alreadyInitialized || !createdUserId) {
+    sendProblem(
+      res,
+      409,
+      'Sistema já inicializado',
+      'Já existe ao menos um usuário cadastrado. Faça login normalmente.',
+    );
+    return;
+  }
+
+  const tokens = issueSessionTokens(createdUserId, extractRequestMeta(req));
+  const me = getAuthContextByUserId(createdUserId);
+  res.status(201).json({
+    ...tokens,
+    user: me,
+  });
+});
 
 authRouter.get('/auth/demo-accounts', (_req, res) => {
   const settings = getOfficeAuthSettings();

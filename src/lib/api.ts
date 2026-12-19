@@ -1,6 +1,7 @@
 import { queryCache } from './queryCache';
 import {
   AuditLog,
+  Me,
   TaxRegime,
   AuditLogsQueryParams,
   AuditLogsResponse,
@@ -276,6 +277,28 @@ async function downloadFileFromEndpoint(path: string, fallbackName: string) {
 
 export const api = {
   // --- AUTH & NATIVE SECURITY ---
+  getSetupStatus: () =>
+    rawRequest<{ needs_setup: boolean; office_name: string; demo_mode: boolean }>(
+      '/auth/setup-status',
+    ),
+
+  completeInitialSetup: (payload: {
+    office_name: string;
+    office_email?: string;
+    admin_name: string;
+    admin_email: string;
+    password: string;
+  }) =>
+    rawRequest<{
+      access_token: string;
+      refresh_token: string;
+      expires_in: number;
+      user: Me;
+    }>('/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getDemoAccounts: () =>
     rawRequest<{
       demo_mode?: boolean;

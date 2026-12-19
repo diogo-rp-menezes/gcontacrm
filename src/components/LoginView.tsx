@@ -19,12 +19,18 @@ interface LoginViewProps {
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
-  const [demoPassword, setDemoPassword] = useState<string>('ContaCRM@2026');
-  const [demoTotpCode, setDemoTotpCode] = useState<string | null>('123456');
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupOfficeName, setSetupOfficeName] = useState('');
+  const [setupAdminName, setSetupAdminName] = useState('');
+  const [setupAdminEmail, setSetupAdminEmail] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
 
-  const [email, setEmail] = useState('marina@escritorio.com');
-  const [password, setPassword] = useState('ContaCRM@2026');
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [demoPassword, setDemoPassword] = useState<string>('');
+  const [demoTotpCode, setDemoTotpCode] = useState<string | null>(null);
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
   const [preSessionToken, setPreSessionToken] = useState<string | null>(null);
@@ -34,17 +40,49 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
   useEffect(() => {
     api
+      .getSetupStatus()
+      .then((status) => {
+        setNeedsSetup(Boolean(status.needs_setup));
+      })
+      .catch(() => {});
+
+    api
       .getDemoAccounts()
       .then((res) => {
-        setDemoAccounts(res.accounts || []);
-        if (res.demo_password) {
-          setDemoPassword(res.demo_password);
-          setPassword(res.demo_password);
+        const accounts = res.accounts || [];
+        setDemoAccounts(accounts);
+        if (res.demo_mode && accounts.length > 0) {
+          if (res.demo_password) {
+            setDemoPassword(res.demo_password);
+          }
+          setDemoTotpCode(res.demo_totp_code ?? null);
         }
-        setDemoTotpCode(res.demo_totp_code ?? '123456');
       })
       .catch(() => {});
   }, []);
+
+  const handleInitialSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await api.completeInitialSetup({
+        office_name: setupOfficeName.trim(),
+        admin_name: setupAdminName.trim(),
+        admin_email: setupAdminEmail.trim(),
+        password: setupPassword,
+      });
+      if (res.access_token && res.refresh_token) {
+        setAuthTokens(res.access_token, res.refresh_token);
+      }
+      const me = res.user ? res.user : await api.getMe();
+      onLoginSuccess(me);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha na configuração inicial');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handlePrimarySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,7 +266,90 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
       {/* Authentication Form Column */}
       <div className="flex-1 flex items-center justify-center p-6 lg:p-14">
         <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-xl p-7 shadow-2xl">
-          {!preSessionToken ? (
+          {needsSetup ? (
+            <>
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-white">Configuração Inicial</h2>
+                  <p className="text-xs text-slate-400">
+                    Base limpa pronta para produção — crie o administrador do escritório
+                  </p>
+                </div>
+              </div>
+
+              {error && (
+                <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleInitialSetupSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Nome do Escritório Contábil
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={setupOfficeName}
+                    onChange={(e) => setSetupOfficeName(e.target.value)}
+                    placeholder="Ex: Silva & Associados Contabilidade"
+                    className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Nome do Administrador
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={setupAdminName}
+                    onChange={(e) => setSetupAdminName(e.target.value)}
+                    placeholder="Seu nome completo"
+                    className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    E-mail do Administrador
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={setupAdminEmail}
+                    onChange={(e) => setSetupAdminEmail(e.target.value)}
+                    placeholder="admin@seuescritorio.com.br"
+                    className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Senha Inicial (mín. 8 caracteres)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={setupPassword}
+                    onChange={(e) => setSetupPassword(e.target.value)}
+                    placeholder="Defina uma senha forte"
+                    className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                >
+                  {loading ? 'Inicializando escritório...' : 'Criar Administrador e Iniciar'}
+                </button>
+              </form>
+            </>
+          ) : !preSessionToken ? (
             <>
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-10 h-10 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">

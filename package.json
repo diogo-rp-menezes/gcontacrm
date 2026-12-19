@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "clean": "node -e \"import('node:fs').then(fs=>{fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('server.js',{force:true})})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test --test-concurrency=1 src/lib/*.test.ts server/flows.test.ts server/p0Hardening.test.ts server/p1p3Features.test.ts"
+    "test": "tsx --test --test-concurrency=1 src/lib/*.test.ts server/flows.test.ts server/p0Hardening.test.ts server/p1p3Features.test.ts",
+    "db:seed": "tsx server/cli/seed.ts --demo",
+    "db:reset": "tsx server/cli/seed.ts --clean",
+    "db:pg-schema": "tsx server/cli/seed.ts --pg-ddl"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.0",

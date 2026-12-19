@@ -26,16 +26,26 @@ npm install --legacy-peer-deps
 cp .env.example .env
 
 # 3. Iniciar servidor unificado (API REST + WS /ws + Vite HMR)
+#    O banco nasce 100% limpo (0 usuários, demo_mode=0) exibindo a tela de Configuração Inicial.
 npm run dev
+
+# (Opcional) Popular base com dados fictícios de demonstração para testes locais:
+npm run db:seed
+
+# (Opcional) Limpar completamente a base para deixá-la pronta para produção:
+npm run db:reset
 ```
 
 ## Scripts Disponíveis
 
 ```bash
-npm run dev      # Servidor de desenvolvimento (http://localhost:3000)
-npm run lint     # Verificação de tipos TypeScript (tsc --noEmit)
-npm test         # Suíte completa (domínio + E2E + hardening)
-npm run build    # Build de produção do frontend em dist/
-npm start        # Iniciar servidor (em produção defina NODE_ENV=production e JWT_SECRET)
-npm run clean    # Remover artefatos de build (multiplataforma)
+npm run dev          # Servidor de desenvolvimento (http://localhost:3000) — base limpa por padrão
+npm run db:seed      # Popular dados fictícios de demonstração (bloqueado em produção sem --force)
+npm run db:reset     # Limpar todos os dados e deixar o banco pronto para Configuração Inicial
+npm run db:pg-schema # Exportar DDL PostgreSQL 15+ a partir do schema canônico
+npm run lint         # Verificação de tipos TypeScript (tsc --noEmit)
+npm test             # Suíte completa (domínio + E2E + hardening)
+npm run build        # Build de produção do frontend em dist/
+npm start            # Iniciar servidor (em produção defina NODE_ENV=production e JWT_SECRET)
+npm run clean        # Remover artefatos de build (multiplataforma)
 ```
