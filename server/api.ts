@@ -1,6 +1,8 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { db, setNotificationListener, setTeamActivityListener } from './db';
+import { requireAuth, sendProblem, type AuthedRequest } from './auth';
+import { issueDownloadTicket, type DownloadResourceType } from './downloadTickets';
 import { storageProvider } from './storage';
 import { broadcastNotification, broadcastTeamActivity } from './realtime';
 import { dispatchWebPushNotification } from './webPush';
@@ -98,6 +100,22 @@ setTeamActivityListener((activity) => {
 });
 
 apiRouter.use('/', authRouter);
+
+apiRouter.post('/downloads/ticket', requireAuth, (req: AuthedRequest, res) => {
+  const resourceType = String(req.body?.resource_type || '').trim() as DownloadResourceType;
+  const resourceId = String(req.body?.resource_id || '').trim();
+  if (!['document', 'request_attachment'].includes(resourceType) || !resourceId) {
+    sendProblem(
+      res,
+      422,
+      'Parâmetros inválidos',
+      'Informe resource_type ("document" ou "request_attachment") e resource_id.',
+    );
+    return;
+  }
+  res.status(201).json(issueDownloadTicket(req.auth!, resourceType, resourceId));
+});
+
 apiRouter.use('/', clientsRouter);
 apiRouter.use('/', requestsRouter);
 apiRouter.use('/', officeRouter);

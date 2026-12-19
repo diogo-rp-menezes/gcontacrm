@@ -102,6 +102,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [uf, setUf] = useState('PR');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [lookingUpCnpj, setLookingUpCnpj] = useState(false);
 
   useEffect(() => {
     if (departmentFilter !== undefined) {
@@ -203,6 +204,34 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setUf(client.address?.uf || 'PR');
     setNotes(client.notes || '');
     setShowFormModal(true);
+  };
+
+  const handleLookupCnpj = async () => {
+    if (docType !== 'CNPJ') return;
+    const validation = validateDocument('CNPJ', docNumber);
+    if (!validation.valid) {
+      onToast(validation.error || 'Informe um CNPJ válido antes de consultar.');
+      return;
+    }
+    setLookingUpCnpj(true);
+    try {
+      const data = await api.lookupCnpj(validation.normalized);
+      if (data.legal_name) setLegalName(data.legal_name);
+      if (data.trade_name) setTradeName(data.trade_name);
+      if (data.suggested_tax_regime) setTaxRegime(data.suggested_tax_regime);
+      if (data.main_cnae) setMainCnae(data.main_cnae);
+      if (data.email) setEmail(data.email);
+      if (data.phone) setPhone(data.phone);
+      if (data.address?.city) setCidade(data.address.city);
+      if (data.address?.state) setUf(data.address.state);
+      onToast(
+        `Dados carregados da Receita (${data.source === 'brasilapi' ? 'BrasilAPI' : 'ReceitaWS'}${data.cached ? ' • cache' : ''}).`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Não foi possível consultar este CNPJ agora.');
+    } finally {
+      setLookingUpCnpj(false);
+    }
   };
 
   const handleSaveClient = async (e: React.FormEvent) => {
@@ -730,14 +759,26 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Número do Documento *
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={docNumber}
-                  onChange={(e) => setDocNumber(e.target.value)}
-                  placeholder={docType === 'CNPJ' ? '11.222.333/0001-81 ou 12.ABC.345/01DE-35' : '529.982.247-25'}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={docNumber}
+                    onChange={(e) => setDocNumber(e.target.value)}
+                    placeholder={docType === 'CNPJ' ? '11.222.333/0001-81 ou 12.ABC.345/01DE-35' : '529.982.247-25'}
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+                  />
+                  {docType === 'CNPJ' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleLookupCnpj()}
+                      disabled={lookingUpCnpj || !docNumber.trim()}
+                      className="px-3 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {lookingUpCnpj ? 'Consultando...' : 'Buscar CNPJ'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 

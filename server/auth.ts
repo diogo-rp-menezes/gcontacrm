@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { parseUserAgent } from '../src/lib/securitySessions';
 import { DATA_DIR, db, getAuthContextByUserId, type AuthContext } from './db';
+import { consumeDownloadTicket, type DownloadResourceType } from './downloadTickets';
 import type { UserRole } from '../src/types/crm';
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
@@ -349,5 +350,36 @@ export function requireRoles(...allowed: (UserRole | 'manager')[]) {
     }
 
     next();
+  };
+}
+
+export function requireAuthOrDownloadTicket(
+  resourceType: DownloadResourceType,
+  getResourceId: (req: Request) => string,
+) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    const rawTicket = typeof req.query.ticket === 'string' ? req.query.ticket.trim() : '';
+    if (rawTicket) {
+      const consumed = consumeDownloadTicket(rawTicket, resourceType, getResourceId(req));
+      if (!consumed) {
+        sendProblem(
+          res,
+          401,
+          'Ticket de download inválido',
+          'O link temporário de download expirou, já foi utilizado ou não corresponde ao recurso.',
+        );
+        return;
+      }
+      const ctx = getAuthContextByUserId(consumed.userId);
+      if (!ctx) {
+        sendProblem(res, 401, 'Usuário inativo', 'Conta não encontrada ou desativada.');
+        return;
+      }
+      req.auth = ctx;
+      next();
+      return;
+    }
+
+    requireAuth(req, res, next);
   };
 }

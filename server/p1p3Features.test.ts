@@ -638,3 +638,70 @@ test('Horizon Phase: CNPJ/CNAE connector (BrasilAPI + ReceitaWS fallback + cache
   assert.ok(pgDdl.includes('trg_audit_logs_no_delete'));
   assert.ok(pgDdl.includes('LANGUAGE plpgsql'));
 });
+
+test('Security Hardening: Single-use 30s download tickets and CNPJ lookup RBAC/validation', async () => {
+  const srv = await startTestServer();
+  try {
+    const marina = await loginHeaders(srv.baseUrl, 'marina@escritorio.com');
+    const clientUserRow = db
+      .prepare(`SELECT email FROM users WHERE role = 'client_user' LIMIT 1`)
+      .get() as { email: string };
+    const cliente = await loginHeaders(srv.baseUrl, clientUserRow.email);
+
+    // 1. CNPJ lookup RBAC & validation
+    const clientForbidden = await fetch(`${srv.baseUrl}/clients/lookup-cnpj/11222333000181`, {
+      headers: cliente,
+    });
+    assert.equal(clientForbidden.status, 403);
+
+    const invalidCnpj = await fetch(`${srv.baseUrl}/clients/lookup-cnpj/11111111111111`, {
+      headers: marina,
+    });
+    assert.equal(invalidCnpj.status, 422);
+
+    // 2. Single-use download ticket for vault document
+    const anyDoc = db
+      .prepare(`SELECT id FROM documents WHERE is_folder = 0 LIMIT 2`)
+      .all() as { id: string }[];
+    assert.ok(anyDoc.length >= 1);
+    const docId = anyDoc[0].id;
+
+    const ticketRes = await fetch(`${srv.baseUrl}/downloads/ticket`, {
+      method: 'POST',
+      headers: marina,
+      body: JSON.stringify({ resource_type: 'document', resource_id: docId }),
+    });
+    assert.equal(ticketRes.status, 201);
+    const { ticket, expires_in_seconds } = (await ticketRes.json()) as {
+      ticket: string;
+      expires_in_seconds: number;
+    };
+    assert.ok(ticket.length >= 20);
+    assert.equal(expires_in_seconds, 30);
+
+    // First download with ?ticket= succeeds WITHOUT Authorization header
+    const dl1 = await fetch(`${srv.baseUrl}/documents/${docId}/download?ticket=${encodeURIComponent(ticket)}`);
+    assert.equal(dl1.status, 200);
+    assert.equal(dl1.headers.get('x-content-type-options'), 'nosniff');
+
+    // Reusing the same ticket is rejected with 401
+    const dl2 = await fetch(`${srv.baseUrl}/documents/${docId}/download?ticket=${encodeURIComponent(ticket)}`);
+    assert.equal(dl2.status, 401);
+
+    // Resource mismatch is rejected with 401
+    if (anyDoc.length >= 2) {
+      const ticketRes2 = await fetch(`${srv.baseUrl}/downloads/ticket`, {
+        method: 'POST',
+        headers: marina,
+        body: JSON.stringify({ resource_type: 'document', resource_id: docId }),
+      });
+      const t2 = ((await ticketRes2.json()) as { ticket: string }).ticket;
+      const wrongDoc = await fetch(
+        `${srv.baseUrl}/documents/${anyDoc[1].id}/download?ticket=${encodeURIComponent(t2)}`,
+      );
+      assert.equal(wrongDoc.status, 401);
+    }
+  } finally {
+    await srv.close();
+  }
+});

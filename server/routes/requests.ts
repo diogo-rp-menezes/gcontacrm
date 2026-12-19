@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { requireAuth, requireRoles, sendProblem, type AuthedRequest } from '../auth';
+import {
+  requireAuth,
+  requireAuthOrDownloadTicket,
+  requireRoles,
+  sendProblem,
+  type AuthedRequest,
+} from '../auth';
 import { singleSafeUpload } from '../upload';
 import { streamStoredDownload } from '../storage';
 import { bulkRequestsSchema, patchRequestSchema, validateBody } from '../validation';
@@ -2214,7 +2220,7 @@ requestsRouter.post(
 
 requestsRouter.get(
   '/requests/:id/attachments/:attId/download',
-  requireAuth,
+  requireAuthOrDownloadTicket('request_attachment', (req) => String(req.params.attId || '')),
   async (req: AuthedRequest, res) => {
     const auth = req.auth!;
     const { id: requestId, attId } = req.params;

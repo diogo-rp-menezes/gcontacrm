@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { requireAuth, requireRoles, sendProblem, type AuthedRequest } from '../auth';
+import {
+  requireAuth,
+  requireAuthOrDownloadTicket,
+  requireRoles,
+  sendProblem,
+  type AuthedRequest,
+} from '../auth';
 import {
   canAccessClient,
   canAccessFiscalTask,
@@ -2751,7 +2757,10 @@ async function streamDocumentBinary(res: any, row: Record<string, unknown>) {
   );
 }
 
-clientsRouter.get('/documents/:docId/download', requireAuth, (req: AuthedRequest, res) => {
+clientsRouter.get(
+  '/documents/:docId/download',
+  requireAuthOrDownloadTicket('document', (req) => String(req.params.docId || '')),
+  (req: AuthedRequest, res) => {
   const auth = req.auth!;
   const docId = req.params.docId;
   const row = db.prepare(`SELECT * FROM documents WHERE id = ?`).get(docId) as

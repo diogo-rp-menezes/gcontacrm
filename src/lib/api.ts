@@ -1,5 +1,7 @@
+import { queryCache } from './queryCache';
 import {
   AuditLog,
+  TaxRegime,
   AuditLogsQueryParams,
   AuditLogsResponse,
   BulkDocumentReviewPayload,
@@ -457,27 +459,82 @@ export const api = {
     if (params?.status) qs.set('status', params.status);
     if (params?.regime) qs.set('regime', params.regime);
     const query = qs.toString();
-    return rawRequest<{ data: Client[]; total: number }>(`/clients${query ? `?${query}` : ''}`);
+    return queryCache.fetch(
+      `clients:list:${query}`,
+      () => rawRequest<{ data: Client[]; total: number }>(`/clients${query ? `?${query}` : ''}`),
+      { staleTimeMs: 10_000 },
+    );
   },
 
-  createClient: (payload: Record<string, any>) =>
-    rawRequest<Client>('/clients', {
+  lookupCnpj: (cnpj: string) =>
+    rawRequest<{
+      document: string;
+      legal_name: string;
+      trade_name: string;
+      legal_nature: string;
+      main_cnae: string;
+      secondary_cnaes: string[];
+      opened_at: string;
+      email: string;
+      phone: string;
+      company_size: string;
+      suggested_tax_regime: TaxRegime;
+      status_rfb: string;
+      address: {
+        street: string;
+        number: string;
+        complement: string;
+        neighborhood: string;
+        city: string;
+        state: string;
+        zip_code: string;
+      };
+      partners: { name: string; role: string; entry_date: string }[];
+      source: 'brasilapi' | 'receitaws';
+      cached: boolean;
+    }>(`/clients/lookup-cnpj/${encodeURIComponent(cnpj)}`),
+
+  issueDownloadTicket: (resourceType: 'document' | 'request_attachment', resourceId: string) =>
+    rawRequest<{ ticket: string; expires_in_seconds: number; expires_at: string }>(
+      '/downloads/ticket',
+      {
+        method: 'POST',
+        body: JSON.stringify({ resource_type: resourceType, resource_id: resourceId }),
+      },
+    ),
+
+  createClient: async (payload: Record<string, any>) => {
+    const res = await rawRequest<Client>('/clients', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+    queryCache.invalidatePrefix('clients:');
+    return res;
+  },
 
-  updateClient: (id: string, payload: Record<string, any>) =>
-    rawRequest<Client>(`/clients/${id}`, {
+  updateClient: async (id: string, payload: Record<string, any>) => {
+    const res = await rawRequest<Client>(`/clients/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
-    }),
+    });
+    queryCache.invalidatePrefix('clients:');
+    return res;
+  },
 
-  deleteClient: (id: string) =>
-    rawRequest<void>(`/clients/${id}`, {
+  deleteClient: async (id: string) => {
+    const res = await rawRequest<void>(`/clients/${id}`, {
       method: 'DELETE',
-    }),
+    });
+    queryCache.invalidatePrefix('clients:');
+    return res;
+  },
 
-  getClientsPortfolioHealth: () => rawList<ClientHealthSummary>('/clients/portfolio-health'),
+  getClientsPortfolioHealth: () =>
+    queryCache.fetch(
+      'clients:portfolio-health',
+      () => rawList<ClientHealthSummary>('/clients/portfolio-health'),
+      { staleTimeMs: 15_000 },
+    ),
 
   getClientOverview360: (clientId: string) =>
     rawRequest<ClientOverview360>(`/clients/${clientId}/overview`),
