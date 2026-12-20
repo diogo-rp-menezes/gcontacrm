@@ -516,7 +516,11 @@ export default function App() {
       <>
         <LoginView onLoginSuccess={handleAuthenticated} />
         {toastMsg && (
-          <div className="fixed bottom-4 right-4 z-50 bg-slate-900 border border-slate-700 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl">
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 right-4 z-[120] bg-slate-900 border border-slate-700 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl"
+          >
             {toastMsg}
           </div>
         )}
@@ -843,7 +847,11 @@ export default function App() {
         )}
 
         {toastMsg && (
-          <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white border border-amber-500/40 text-xs font-semibold shadow-xl">
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 right-4 z-[120] px-4 py-2.5 rounded-xl bg-slate-900 text-white border border-amber-500/40 text-xs font-semibold shadow-2xl"
+          >
             {toastMsg}
           </div>
         )}

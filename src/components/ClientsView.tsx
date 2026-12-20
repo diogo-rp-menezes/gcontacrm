@@ -109,6 +109,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [lookingUpCnpj, setLookingUpCnpj] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (departmentFilter !== undefined) {
@@ -193,6 +194,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setCidade('Curitiba');
     setUf('PR');
     setNotes('');
+    setFormError(null);
     setShowFormModal(true);
   };
 
@@ -209,14 +211,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setCidade(client.address?.cidade || 'Curitiba');
     setUf(maskUf(client.address?.uf || 'PR'));
     setNotes(client.notes || '');
+    setFormError(null);
     setShowFormModal(true);
   };
 
   const handleLookupCnpj = async () => {
     if (docType !== 'CNPJ') return;
+    setFormError(null);
     const validation = validateDocument('CNPJ', docNumber);
     if (!validation.valid) {
-      onToast(validation.error || 'Informe um CNPJ válido antes de consultar.');
+      const msg = validation.error || 'Informe um CNPJ válido antes de consultar.';
+      setFormError(msg);
+      onToast(msg);
       return;
     }
     setLookingUpCnpj(true);
@@ -235,7 +241,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         `Dados carregados da Receita (${data.source === 'brasilapi' ? 'BrasilAPI' : 'ReceitaWS'}${data.cached ? ' • cache' : ''}).`,
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Não foi possível consultar este CNPJ agora.');
+      const msg = err instanceof Error ? err.message : 'Não foi possível consultar este CNPJ agora.';
+      setFormError(msg);
+      onToast(msg);
     } finally {
       setLookingUpCnpj(false);
     }
@@ -243,9 +251,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     const docValidation = validateDocument(docType, docNumber);
     if (!docValidation.valid) {
-      onToast(docValidation.error || 'Documento inválido');
+      const msg = docValidation.error || 'Documento inválido';
+      setFormError(msg);
+      onToast(msg);
       return;
     }
 
@@ -280,7 +291,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       }
       setShowFormModal(false);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erro ao salvar cliente');
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar cliente';
+      setFormError(msg);
+      onToast(msg);
     } finally {
       setSaving(false);
     }
@@ -746,6 +759,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {formError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
