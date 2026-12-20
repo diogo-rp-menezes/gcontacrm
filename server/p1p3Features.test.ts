@@ -21,6 +21,8 @@ import {
 
 process.env.NODE_ENV = 'test';
 
+process.env.NODE_ENV = 'test';
+
 function startTestServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   resetAndReseedDatabase();
   return new Promise((resolve) => {

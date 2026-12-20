@@ -9,6 +9,8 @@ import { DEMO_DEFAULT_PASSWORD, resetAndReseedDatabase } from './seed.ts';
 import { generateTotpCode } from './totp.ts';
 import { db } from './db.ts';
 
+process.env.NODE_ENV = 'test';
+
 function startTestServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   resetAndReseedDatabase();
   return new Promise((resolve) => {
