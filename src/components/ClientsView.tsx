@@ -23,6 +23,12 @@ import {
   validateDocument,
 } from '../lib/domain';
 import {
+  maskBrazilianPhone,
+  maskCnae,
+  maskDocumentByType,
+  maskUf,
+} from '../lib/inputMasks';
+import {
   TAX_REGIME_LABELS,
   type Client,
   type ClientHealthSummary,
@@ -193,15 +199,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const openEditModal = (client: Client) => {
     setEditingClient(client);
     setDocType(client.document_type);
-    setDocNumber(formatDocument(client.document));
+    setDocNumber(maskDocumentByType(client.document_type, client.document));
     setLegalName(client.legal_name);
     setTradeName(client.trade_name);
     setTaxRegime(client.tax_regime);
-    setMainCnae(client.main_cnae);
+    setMainCnae(maskCnae(client.main_cnae));
     setEmail(client.email);
-    setPhone(client.phone);
+    setPhone(maskBrazilianPhone(client.phone));
     setCidade(client.address?.cidade || 'Curitiba');
-    setUf(client.address?.uf || 'PR');
+    setUf(maskUf(client.address?.uf || 'PR'));
     setNotes(client.notes || '');
     setShowFormModal(true);
   };
@@ -216,14 +222,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setLookingUpCnpj(true);
     try {
       const data = await api.lookupCnpj(validation.normalized);
+      setDocNumber(maskDocumentByType('CNPJ', data.document || validation.normalized));
       if (data.legal_name) setLegalName(data.legal_name);
       if (data.trade_name) setTradeName(data.trade_name);
       if (data.suggested_tax_regime) setTaxRegime(data.suggested_tax_regime);
-      if (data.main_cnae) setMainCnae(data.main_cnae);
+      if (data.main_cnae) setMainCnae(maskCnae(data.main_cnae));
       if (data.email) setEmail(data.email);
-      if (data.phone) setPhone(data.phone);
+      if (data.phone) setPhone(maskBrazilianPhone(data.phone));
       if (data.address?.city) setCidade(data.address.city);
-      if (data.address?.state) setUf(data.address.state);
+      if (data.address?.state) setUf(maskUf(data.address.state));
       onToast(
         `Dados carregados da Receita (${data.source === 'brasilapi' ? 'BrasilAPI' : 'ReceitaWS'}${data.cached ? ' • cache' : ''}).`,
       );
@@ -747,7 +754,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 </label>
                 <select
                   value={docType}
-                  onChange={(e) => setDocType(e.target.value as DocumentType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as DocumentType;
+                    setDocType(nextType);
+                    setDocNumber((prev) => maskDocumentByType(nextType, prev));
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
                 >
                   <option value="CNPJ">CNPJ (Numérico ou Alfanumérico)</option>
@@ -764,7 +775,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     type="text"
                     required
                     value={docNumber}
-                    onChange={(e) => setDocNumber(e.target.value)}
+                    onChange={(e) => setDocNumber(maskDocumentByType(docType, e.target.value))}
+                    maxLength={docType === 'CNPJ' ? 18 : 14}
                     placeholder={docType === 'CNPJ' ? '11.222.333/0001-81 ou 12.ABC.345/01DE-35' : '529.982.247-25'}
                     className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
                   />
@@ -847,8 +859,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <input
                   type="text"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                  onChange={(e) => setPhone(maskBrazilianPhone(e.target.value))}
+                  maxLength={15}
+                  placeholder="(11) 99999-9999"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -861,7 +875,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <input
                   type="text"
                   value={mainCnae}
-                  onChange={(e) => setMainCnae(e.target.value)}
+                  onChange={(e) => setMainCnae(maskCnae(e.target.value))}
+                  placeholder="6920-6/01"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
                 />
               </div>
@@ -886,8 +901,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   type="text"
                   maxLength={2}
                   value={uf}
-                  onChange={(e) => setUf(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                  onChange={(e) => setUf(maskUf(e.target.value))}
+                  placeholder="SP"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono uppercase text-slate-900 dark:text-white"
                 />
               </div>
             </div>

@@ -29,6 +29,7 @@ import {
   VALID_CLIENT_NOTE_CATEGORIES,
 } from '../lib/clientHealth';
 import { formatBytes, formatDocument, formatIsoDateBr } from '../lib/domain';
+import { maskCpf } from '../lib/inputMasks';
 import {
   FISCAL_TASK_PRIORITY_LABELS,
   REQUEST_STATUS_LABELS,
@@ -1175,8 +1176,9 @@ export const Client360Panel: React.FC<Client360PanelProps> = ({
                     required
                     aria-label="CPF do sócio"
                     value={partnerCpf}
-                    onChange={(e) => setPartnerCpf(e.target.value)}
-                    placeholder="CPF (11 dígitos)"
+                    onChange={(e) => setPartnerCpf(maskCpf(e.target.value))}
+                    maxLength={14}
+                    placeholder="000.000.000-00"
                     className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white font-mono"
                   />
                   <input

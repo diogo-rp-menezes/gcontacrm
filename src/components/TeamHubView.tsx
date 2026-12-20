@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { getDefaultDepartmentFilter, isScopedEmployee } from '../lib/domain';
+import { maskBrazilianPhone, maskCrcNumber } from '../lib/inputMasks';
 import {
   BRAZILIAN_UFS,
   computeCrcAlert,
@@ -235,7 +236,7 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
     setEditing(emp);
     setName(emp.name);
     setEmail(emp.email);
-    setPhone(emp.phone || '');
+    setPhone(maskBrazilianPhone(emp.phone || ''));
     setRole(emp.system_role || emp.role || 'employee');
     setDepartmentId(emp.department_id);
     setPosition(emp.role_title || emp.position || 'Analista Contábil');
@@ -925,7 +926,8 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
                   <input
                     type="text"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(maskBrazilianPhone(e.target.value))}
+                    maxLength={15}
                     placeholder="(41) 99999-0000"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
                   />
@@ -1018,8 +1020,9 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
                       type="text"
                       value={crcNumber}
                       onChange={(e) => {
-                        setCrcNumber(e.target.value);
-                        if (e.target.value.trim() && crcStatus === 'NOT_REQUIRED') {
+                        const masked = maskCrcNumber(e.target.value);
+                        setCrcNumber(masked);
+                        if (masked.trim() && crcStatus === 'NOT_REQUIRED') {
                           setCrcStatus('ACTIVE');
                         }
                       }}
