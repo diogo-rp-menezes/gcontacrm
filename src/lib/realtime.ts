@@ -1,4 +1,4 @@
-import { getAccessToken, refreshAuthSession } from './api';
+import { clearAuthTokens, getAccessToken, notifyAuthExpired, refreshAuthSession } from './api';
 
 type WsMessageHandler = (msg: any) => void;
 
@@ -77,6 +77,10 @@ class NativeRealtimeClient {
             void refreshAuthSession().then((refreshed) => {
               if (refreshed && !this.manualDisconnect) {
                 this.connect();
+              } else if (!this.manualDisconnect) {
+                this.disconnect();
+                clearAuthTokens(false);
+                notifyAuthExpired('Sua sessão foi encerrada. Faça login novamente.');
               }
             });
           }
@@ -88,12 +92,18 @@ class NativeRealtimeClient {
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         if (this.ws !== socket) return;
         this.ws = null;
         this.connectedToken = null;
         this.isAuthenticated = false;
         if (this.manualDisconnect) return;
+        if (ev?.code === 4003 || ev?.code === 4001) {
+          this.manualDisconnect = true;
+          clearAuthTokens(false);
+          notifyAuthExpired('Sua sessão foi encerrada remotamente. Faça login novamente.');
+          return;
+        }
         if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
         this.reconnectTimer = window.setTimeout(() => {
           if (getAccessToken()) this.connect();

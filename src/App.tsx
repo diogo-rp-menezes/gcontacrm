@@ -26,7 +26,13 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, clearAuthTokens, getAccessToken, setAuthTokens } from './lib/api';
+import {
+  api,
+  clearAuthTokens,
+  getAccessToken,
+  onAuthExpired,
+  setAuthTokens,
+} from './lib/api';
 import {
   getDefaultDepartmentFilter,
   hasUnrestrictedEmployeeScope,
@@ -401,10 +407,20 @@ export default function App() {
       }
     });
 
+    const unsubAuthExpired = onAuthExpired((reason) => {
+      pushNotificationManager.stop();
+      realtimeClient.disconnect();
+      clearAuthTokens(false);
+      setSecurityModalOpen(false);
+      setCurrentUser(null);
+      showToast(reason || 'Sua sessão foi encerrada. Faça login novamente.');
+    });
+
     return () => {
       unsubWs();
       unsubPushNotif();
       unsubPushClick();
+      unsubAuthExpired();
     };
   }, [currentUser, showToast]);
 
@@ -496,7 +512,16 @@ export default function App() {
   }
 
   if (!currentUser) {
-    return <LoginView onLoginSuccess={handleAuthenticated} />;
+    return (
+      <>
+        <LoginView onLoginSuccess={handleAuthenticated} />
+        {toastMsg && (
+          <div className="fixed bottom-4 right-4 z-50 bg-slate-900 border border-slate-700 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-xl">
+            {toastMsg}
+          </div>
+        )}
+      </>
+    );
   }
 
   const isClient = currentUser.role === 'client_user';

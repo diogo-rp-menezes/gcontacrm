@@ -132,6 +132,27 @@ export function clearAuthTokens(clearEmail = false) {
   if (clearEmail) {
     localStorage.removeItem(ACTIVE_EMAIL_KEY);
   }
+  queryCache.clear();
+}
+
+type AuthExpiredListener = (reason?: string) => void;
+const authExpiredListeners = new Set<AuthExpiredListener>();
+
+export function onAuthExpired(listener: AuthExpiredListener): () => void {
+  authExpiredListeners.add(listener);
+  return () => {
+    authExpiredListeners.delete(listener);
+  };
+}
+
+export function notifyAuthExpired(reason?: string): void {
+  for (const listener of authExpiredListeners) {
+    try {
+      listener(reason);
+    } catch {
+      // isolate subscriber errors
+    }
+  }
 }
 
 let activeRecoveryPromise: Promise<boolean> | null = null;
@@ -200,14 +221,17 @@ async function rawRequest<T>(path: string, options: RequestInit = {}, retry = tr
     headers,
   });
 
-  if (res.status === 401 && retry && !isPublicOrAuthEndpoint(path)) {
-    const recovered = await recoverSessionSingleton();
-    if (recovered && getAccessToken()) {
-      const retryHeaders = new Headers(options.headers || {});
-      retryHeaders.set('Authorization', `Bearer ${getAccessToken()!}`);
-      return rawRequest<T>(path, { ...options, headers: retryHeaders }, false);
+  if (res.status === 401 && !isPublicOrAuthEndpoint(path)) {
+    if (retry) {
+      const recovered = await recoverSessionSingleton();
+      if (recovered && getAccessToken()) {
+        const retryHeaders = new Headers(options.headers || {});
+        retryHeaders.set('Authorization', `Bearer ${getAccessToken()!}`);
+        return rawRequest<T>(path, { ...options, headers: retryHeaders }, false);
+      }
     }
     clearAuthTokens(false);
+    notifyAuthExpired('Sua sessão foi encerrada. Faça login novamente.');
   }
 
   if (!res.ok) {
