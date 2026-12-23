@@ -8,6 +8,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   History,
   Info,
@@ -26,6 +27,10 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewTarget,
+} from './DocumentPreviewModal';
 import {
   filterRequestMessages,
   formatBytes,
@@ -141,6 +146,7 @@ export const RequestChatView: React.FC<RequestChatViewProps> = ({
   onToast,
 }) => {
   const isClient = user.role === 'client_user';
+  const [previewTarget, setPreviewTarget] = useState<DocumentPreviewTarget | null>(null);
 
   // Workspace mode: exclusive chat thread vs. visual ticket timeline
   const [activeTab, setActiveTab] = useState<'chat' | 'timeline'>(initialTab);
@@ -771,6 +777,24 @@ export const RequestChatView: React.FC<RequestChatViewProps> = ({
                 <span className="truncate font-medium text-slate-800 dark:text-slate-200">
                   {att.name} <span className="text-slate-400">({formatBytes(att.size)})</span>
                 </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewTarget({
+                      id: att.id,
+                      name: att.name,
+                      mime: att.mime,
+                      size: att.size,
+                      uploadedByName: att.uploaded_by_name,
+                      modifiedAt: att.created_at,
+                      fetchBlob: () => api.fetchAttachmentBlob(request.id, att.id, att.name),
+                    })
+                  }
+                  className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Eye className="w-3 h-3" />
+                  Visualizar
+                </button>
                 <a
                   href={api.getRequestAttachmentDownloadUrl(request.id, att.id)}
                   className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold flex items-center gap-1 shrink-0"
@@ -1415,6 +1439,11 @@ export const RequestChatView: React.FC<RequestChatViewProps> = ({
           </div>
         )}
       </div>
+
+      <DocumentPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </section>
   );
 };

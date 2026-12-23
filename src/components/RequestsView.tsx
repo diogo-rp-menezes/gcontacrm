@@ -51,6 +51,9 @@ import {
 import { RequestChatView, STATUS_BADGE, renderSlaPill } from './RequestChatView';
 import { RequestsBulkBar } from './RequestsBulkBar';
 import { RequestsKanbanBoard } from './RequestsKanbanBoard';
+import { MobileRequestsInbox } from './mobile/MobileRequestsInbox';
+import { MobileQuickRequestSheet } from './mobile/MobileQuickRequestSheet';
+import { MobileRequestChat } from './mobile/MobileRequestChat';
 
 interface RequestsViewProps {
   user: Me;
@@ -67,6 +70,10 @@ interface RequestsViewProps {
   onClearInitialRequest?: () => void;
   onOpenMeetingRoom: (request: ServiceRequest) => void;
   onToast: (msg: string) => void;
+  isMobile?: boolean;
+  mobileUrgentOnly?: boolean;
+  openNewRequestSignal?: number;
+  onActiveRequestChange?: (requestId: string | null) => void;
 }
 
 export const RequestsView: React.FC<RequestsViewProps> = ({
@@ -84,6 +91,10 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   onClearInitialRequest,
   onOpenMeetingRoom,
   onToast,
+  isMobile = false,
+  mobileUrgentOnly = false,
+  openNewRequestSignal = 0,
+  onActiveRequestChange,
 }) => {
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [selectedRequest, setSelectedRequest] = useState<ServiceRequest | null>(null);
@@ -202,6 +213,26 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
       setOpeningRequestId(null);
     }
   }, [listResetSignal]);
+
+  // Notify parent when mobile full-screen chat opens/closes
+  useEffect(() => {
+    onActiveRequestChange?.(selectedRequest?.id ?? openingRequestId ?? null);
+  }, [selectedRequest?.id, openingRequestId, onActiveRequestChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveRequestChange?.(null);
+    };
+  }, [onActiveRequestChange]);
+
+  // Trigger quick new request modal/sheet from Mobile Bottom Nav
+  useEffect(() => {
+    if (openNewRequestSignal > 0) {
+      setSelectedRequest(null);
+      setOpeningRequestId(null);
+      setShowNewModal(true);
+    }
+  }, [openNewRequestSignal]);
 
   const handleBackToList = () => {
     setSelectedRequest(null);
@@ -395,6 +426,23 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
 
   // Screen 2: Dedicated Exclusive Chat & Timeline Workspace for the clicked request
   if (selectedRequest) {
+    if (isMobile) {
+      return (
+        <MobileRequestChat
+          request={selectedRequest}
+          messages={messages}
+          user={user}
+          employees={employees}
+          initialTab={initialChatTab}
+          onBack={handleBackToList}
+          onRequestUpdated={handleRequestUpdated}
+          onMessagesChange={setMessages}
+          onRefreshDetail={(id) => loadDetail(id, false)}
+          onOpenMeetingRoom={onOpenMeetingRoom}
+          onToast={onToast}
+        />
+      );
+    }
     return (
       <RequestChatView
         request={selectedRequest}
@@ -411,6 +459,41 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
         onOpenMeetingRoom={onOpenMeetingRoom}
         onToast={onToast}
       />
+    );
+  }
+
+  // Mobile Screen 1: Fast Triage Inbox + 2-Step Quick Request Bottom Sheet
+  if (isMobile) {
+    return (
+      <>
+        <MobileRequestsInbox
+          user={user}
+          requests={requests}
+          loading={loading}
+          urgentMode={mobileUrgentOnly}
+          departments={availableDepartments}
+          departmentFilter={departmentFilter}
+          canSwitchDepartment={!scopedEmployee}
+          onChangeDepartmentFilter={handleSelectDepartmentFilter}
+          onOpenRequest={(id) => void loadDetail(id, true, 'chat')}
+          onOpenNewRequest={() => setShowNewModal(true)}
+          onRefresh={() => void loadRequests()}
+        />
+
+        <MobileQuickRequestSheet
+          isOpen={showNewModal}
+          onClose={() => setShowNewModal(false)}
+          user={user}
+          clients={clients}
+          requestTypes={requestTypes}
+          onCreated={async (reqId, protocol) => {
+            onToast(`Solicitação #${protocol} aberta! Direcionando para o chat...`);
+            await loadRequests();
+            await loadDetail(reqId, true);
+          }}
+          onToast={onToast}
+        />
+      </>
     );
   }
 

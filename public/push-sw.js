@@ -30,6 +30,8 @@ function showPushPayload(payload) {
 
   return self.registration.showNotification(title, {
     body,
+    icon: '/pwa-icon.svg',
+    badge: '/pwa-icon.svg',
     tag,
     renotify: true,
     requireInteraction: false,

@@ -33,6 +33,7 @@ interface DocumentReviewInspectorProps {
   isOfficeStaff: boolean;
   busy: boolean;
   onReview: (docId: string, payload: DocumentReviewPayload) => Promise<void>;
+  onPreview?: (doc: DocumentItem) => void;
   onToggleVisibility?: (doc: DocumentItem) => Promise<void>;
   onClose: () => void;
 }
@@ -58,6 +59,7 @@ export const DocumentReviewInspector: React.FC<DocumentReviewInspectorProps> = (
   isOfficeStaff,
   busy,
   onReview,
+  onPreview,
   onToggleVisibility,
   onClose,
 }) => {
@@ -177,6 +179,16 @@ export const DocumentReviewInspector: React.FC<DocumentReviewInspectorProps> = (
                 <Lock className="w-3.5 h-3.5" />
                 <span>Uso interno</span>
               </span>
+            )}
+            {onPreview && (
+              <button
+                type="button"
+                onClick={() => onPreview(doc)}
+                className="px-2.5 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Visualizar</span>
+              </button>
             )}
             <a
               href={api.getDocumentDownloadUrl(doc.id)}

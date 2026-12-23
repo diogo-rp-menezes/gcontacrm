@@ -264,7 +264,10 @@ async function rawList<T>(path: string, options: RequestInit = {}): Promise<T[]>
   return [];
 }
 
-async function downloadFileFromEndpoint(path: string, fallbackName: string) {
+async function fetchBlobFromEndpoint(
+  path: string,
+  fallbackName = 'arquivo',
+): Promise<{ blob: Blob; contentType: string; filename: string }> {
   if (!getAccessToken()) {
     await recoverSessionSingleton();
   }
@@ -279,16 +282,29 @@ async function downloadFileFromEndpoint(path: string, fallbackName: string) {
       res = await fetch(`/api/v1${path}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
+    } else {
+      clearAuthTokens(false);
+      notifyAuthExpired('Sua sessão foi encerrada. Faça login novamente.');
     }
   }
   if (!res.ok) {
-    throw new ApiError(res.status, 'download-error', 'Erro no download', 'Não foi possível baixar o arquivo.');
+    throw new ApiError(
+      res.status,
+      'download-error',
+      'Erro ao carregar arquivo',
+      'Não foi possível carregar a visualização do arquivo.',
+    );
   }
   const blob = await res.blob();
+  const contentType = (res.headers.get('Content-Type') || blob.type || 'application/octet-stream').split(';')[0].trim().toLowerCase();
   const disposition = res.headers.get('Content-Disposition') || '';
   const match = disposition.match(/filename="?([^"]+)"?/i);
   const filename = match?.[1] ? decodeURIComponent(match[1]) : fallbackName;
+  return { blob, contentType, filename };
+}
 
+async function downloadFileFromEndpoint(path: string, fallbackName: string) {
+  const { blob, filename } = await fetchBlobFromEndpoint(path, fallbackName);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -921,6 +937,9 @@ export const api = {
   downloadDocument: (docId: string, filename: string) =>
     downloadFileFromEndpoint(`/documents/${docId}/download`, filename),
 
+  fetchDocumentBlob: (docId: string, fallbackName?: string) =>
+    fetchBlobFromEndpoint(`/documents/${encodeURIComponent(docId)}/download`, fallbackName),
+
   getDocumentDownloadUrl: (docId: string) => {
     const token = getAccessToken();
     return `/api/v1/documents/${encodeURIComponent(docId)}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
@@ -1121,6 +1140,12 @@ export const api = {
 
   downloadAttachment: (requestId: string, attachmentId: string, filename: string) =>
     downloadFileFromEndpoint(`/requests/${requestId}/attachments/${attachmentId}/download`, filename),
+
+  fetchAttachmentBlob: (requestId: string, attachmentId: string, fallbackName?: string) =>
+    fetchBlobFromEndpoint(
+      `/requests/${encodeURIComponent(requestId)}/attachments/${encodeURIComponent(attachmentId)}/download`,
+      fallbackName,
+    ),
 
   getRequestAttachmentDownloadUrl: (requestId: string, attachmentId: string) => {
     const token = getAccessToken();

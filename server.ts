@@ -7,14 +7,18 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './server/api';
 import { initSchema } from './server/db';
+import { seedIfEmpty } from './server/seed';
 import { attachRealtimeServer } from './server/realtime';
 import { startBackgroundScheduler } from './server/scheduler';
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
-  // Initialize database schema only (clean by default; run `npm run db:seed` for demo data)
+  // Initialize database schema only (clean by default; run `npm run db:seed` or set DEMO_AUTO_SEED=true for demo data)
   initSchema();
+  if (process.env.DEMO_AUTO_SEED === 'true') {
+    seedIfEmpty();
+  }
 
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
@@ -30,6 +34,7 @@ async function startServer() {
               styleSrc: ["'self'", "'unsafe-inline'"],
               imgSrc: ["'self'", 'data:', 'blob:'],
               connectSrc: ["'self'", 'ws:', 'wss:'],
+              frameSrc: ["'self'", 'blob:'],
               fontSrc: ["'self'", 'data:'],
               objectSrc: ["'none'"],
               frameAncestors: ["'none'"],

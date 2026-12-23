@@ -26,6 +26,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { queryCache } from './lib/queryCache';
 import {
   api,
   clearAuthTokens,
@@ -55,6 +56,9 @@ import {
 import { LoginView } from './components/LoginView';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { PublicFormRunnerView, PublicShareRoomView } from './components/PublicViews';
+import { useIsMobile } from './hooks/useIsMobile';
+import { MobileBottomNav } from './components/mobile/MobileBottomNav';
+import { MobileBottomSheet } from './components/mobile/MobileBottomSheet';
 
 const DashboardView = lazy(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -162,6 +166,11 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+  const [mobileUrgentOnly, setMobileUrgentOnly] = useState<boolean>(false);
+  const [openNewRequestSignal, setOpenNewRequestSignal] = useState<number>(0);
+  const [mobileActiveRequestId, setMobileActiveRequestId] = useState<string | null>(null);
+  const [mobileMenuSheetOpen, setMobileMenuSheetOpen] = useState<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -315,10 +324,15 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback((user: UserProfile, preserveView = false) => {
+    queryCache.clear();
     setCurrentUser(user);
     setActiveDepartmentFilter(getDefaultDepartmentFilter(user));
     if (!preserveView) {
-      setView('dash');
+      const openMobileInbox =
+        typeof window !== 'undefined' &&
+        window.innerWidth < 1024 &&
+        (window.location.pathname === '/' || window.location.pathname === '');
+      setView(openMobileInbox ? 'reqs' : 'dash');
     }
     realtimeClient.connect();
     loadReferenceData(user);
@@ -427,20 +441,22 @@ export default function App() {
   const handleQuickSwitchPersona = async (email: string) => {
     if (!email || email === currentUser?.email) return;
     try {
-      const loginRes = await api.login(email, demoPasswordHint);
+      const loginRes = await api.login(email, demoPasswordHint, true);
       const preToken = loginRes.pre_auth_token || loginRes.pre_session_token;
       if ((loginRes.requires_2fa || loginRes.two_factor_required) && preToken) {
         const verified = await api.verify2fa(preToken, demoTotpCode);
         setAuthTokens(verified.access_token, verified.refresh_token);
         const me = verified.user || (await api.getMe());
         handleAuthenticated(me);
+        showToast(`Perfil alternado para ${me.name}.`);
       } else if (loginRes.access_token && loginRes.refresh_token) {
         setAuthTokens(loginRes.access_token, loginRes.refresh_token);
         const me = loginRes.user || (await api.getMe());
         handleAuthenticated(me);
+        showToast(`Perfil alternado para ${me.name}.`);
       }
-    } catch {
-      // fallback to login screen
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível alternar o perfil agora.');
     }
   };
 
@@ -656,6 +672,9 @@ export default function App() {
 
   const isFocusableView = view === 'docs' || view === 'reqs';
   const isFocusActive = focusMode && isFocusableView;
+  const isMobileChatOpen =
+    isMobile && view === 'reqs' && Boolean(selectedRequestId || mobileActiveRequestId);
+  const hideGlobalTopBar = isFocusActive || (isMobile && view === 'reqs');
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#090D16] text-slate-900 dark:text-slate-100">
@@ -682,8 +701,8 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar (Hidden in Focus Mode) */}
-        {!isFocusActive && (
+        {/* Top Bar (Hidden in Focus Mode and inside Mobile Requests Shell) */}
+        {!hideGlobalTopBar && (
           <header className="sticky top-0 z-30 px-4 sm:px-6 py-3 bg-[#F8FAFC]/90 dark:bg-[#090D16]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -858,7 +877,9 @@ export default function App() {
 
         <main
           className={`flex-1 p-4 sm:p-6 w-full mx-auto transition-all ${
-            isFocusActive ? 'max-w-[1600px] sm:py-8 sm:px-10' : 'max-w-[1400px]'
+            isFocusActive
+              ? 'max-w-[1600px] sm:py-8 sm:px-10'
+              : `max-w-[1400px] ${isMobile && !isMobileChatOpen ? 'pb-24' : ''}`
           }`}
         >
           <Suspense
@@ -928,6 +949,10 @@ export default function App() {
               onClearInitialRequest={() => setSelectedRequestId(null)}
               onOpenMeetingRoom={(req) => setActiveMeetingRequest(req)}
               onToast={showToast}
+              isMobile={isMobile}
+              mobileUrgentOnly={mobileUrgentOnly}
+              openNewRequestSignal={openNewRequestSignal}
+              onActiveRequestChange={setMobileActiveRequestId}
             />
           )}
 
@@ -1054,6 +1079,118 @@ export default function App() {
         onSelectClient={(clientId) => handleNavigate('clients', clientId)}
         onNavigate={(nextView) => handleNavigate(nextView)}
       />
+
+      {/* Mobile Bottom Navigation (Hidden inside full-screen chat) */}
+      {isMobile && !isMobileChatOpen && (
+        <MobileBottomNav
+          isClient={isClient}
+          activeView={view}
+          mobileUrgentOnly={mobileUrgentOnly}
+          unreadCount={unreadCount}
+          onSelectQueue={() => {
+            setMobileUrgentOnly(false);
+            handleNavigate('reqs');
+          }}
+          onSelectUrgent={() => {
+            setMobileUrgentOnly(true);
+            handleNavigate('reqs');
+          }}
+          onOpenNewRequest={() => {
+            setMobileUrgentOnly(false);
+            handleNavigate('reqs');
+            setOpenNewRequestSignal((c) => c + 1);
+          }}
+          onSelectVault={() => handleNavigate('docs')}
+          onSelectAlerts={() => handleNavigate('not')}
+          onOpenMenu={() => setMobileMenuSheetOpen(true)}
+        />
+      )}
+
+      {/* Mobile Full Modules Menu Sheet */}
+      {isMobile && (
+        <MobileBottomSheet
+          isOpen={mobileMenuSheetOpen}
+          onClose={() => setMobileMenuSheetOpen(false)}
+          title="Menu ContaCRM"
+          subtitle={`${currentUser.name} • ${isClient ? 'Portal do Cliente' : currentUser.department_name || 'Escritório'}`}
+          testId="mobile-menu-sheet"
+        >
+          <div className="space-y-4">
+            {demoAccounts.length > 0 && (
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Alternar Perfil de Acesso
+                </label>
+                <select
+                  value={currentUser.email}
+                  onChange={(e) => {
+                    setMobileMenuSheetOpen(false);
+                    void handleQuickSwitchPersona(e.target.value);
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+                >
+                  {demoAccounts.map((acc) => (
+                    <option key={acc.email} value={acc.email}>
+                      {acc.name} ({acc.role === 'client_user' ? 'Portal Cliente' : acc.label || acc.department || acc.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {navItems.map((item) => {
+                const active = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMobileUrgentOnly(false);
+                      setMobileMenuSheetOpen(false);
+                      handleNavigate(item.id);
+                    }}
+                    className={`min-h-[52px] p-3 rounded-2xl border text-left flex items-center gap-2.5 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-[#D97706] text-white border-[#D97706]'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuSheetOpen(false);
+                  setSecurityModalOpen(true);
+                }}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <KeyRound className="w-4 h-4 text-amber-500" />
+                <span>Segurança 2FA</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuSheetOpen(false);
+                  void handleLogout();
+                }}
+                className="min-h-[44px] px-3 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sair</span>
+              </button>
+            </div>
+          </div>
+        </MobileBottomSheet>
+      )}
     </div>
   );
 }

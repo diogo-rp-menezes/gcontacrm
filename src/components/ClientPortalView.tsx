@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  CalendarDays,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -11,6 +12,7 @@ import {
   FileText,
   FolderOpen,
   Inbox,
+  List,
   Mail,
   Plus,
   Search,
@@ -37,6 +39,7 @@ import {
   type RequestType,
 } from '../types/crm';
 import { ClientActionDetailPanel } from './ClientActionDetailPanel';
+import { InteractiveItemsCalendar } from './InteractiveItemsCalendar';
 
 interface ClientPortalViewProps {
   data: ClientDashboardData;
@@ -82,6 +85,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 }) => {
   const [category, setCategory] = useState<ClientActionCategory>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
 
@@ -391,16 +395,44 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                 Selecione um item para detalhes, envio de arquivos ou resposta.
               </p>
             </div>
-            <div className="relative w-full md:w-56 shrink-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar pendência..."
-                aria-label="Buscar pendência ou protocolo"
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-              />
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('calendar')}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    viewMode === 'calendar'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <CalendarDays className="w-3.5 h-3.5" />
+                  <span>Calendário</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>Lista</span>
+                </button>
+              </div>
+              <div className="relative w-full sm:w-52 shrink-0">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar pendência..."
+                  aria-label="Buscar pendência ou protocolo"
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
             </div>
           </div>
 
@@ -459,6 +491,63 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
                 </button>
               )}
             </div>
+          ) : viewMode === 'calendar' ? (
+            <InteractiveItemsCalendar
+              items={filteredActions}
+              getKey={(item) => item.id}
+              getDate={(item) => item.due_date}
+              getTone={(item) => {
+                if (item.urgency === 'overdue') return 'error';
+                if (item.urgency === 'waiting' || item.urgency === 'due_soon') return 'warning';
+                if (item.kind === 'meeting') return 'primary';
+                return 'success';
+              }}
+              undatedLabel="Sem prazo definido"
+              emptyDayMessage="Nenhuma pendência para esta data. Clique em outro dia destacado ou alterne para Lista."
+              renderItem={(item) => {
+                const style = URGENCY_META[item.urgency];
+                const isSelected = selectedActionId === item.id;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedActionId(item.id)}
+                    className={`w-full text-left p-3 rounded-xl border border-l-4 ${style.stripe} transition-colors space-y-1.5 cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-500/50'
+                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                        {item.title}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${style.chip}`}>
+                        {item.status_label}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {item.subtitle}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          item.urgency === 'overdue'
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <Clock className="w-3 h-3" />
+                        {item.countdown_label}
+                      </span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-0.5">
+                        {item.action_label}
+                        <ChevronRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              }}
+            />
           ) : (
             <div className="space-y-2">
               {filteredActions.map((item) => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -37,6 +37,10 @@ import {
   toggleDocumentSelection,
 } from '../lib/documentTriage';
 import { DocumentPendenciesPanel } from './DocumentPendenciesPanel';
+import {
+  DocumentPreviewModal,
+  type DocumentPreviewTarget,
+} from './DocumentPreviewModal';
 import { DocumentReviewInspector } from './DocumentReviewInspector';
 import { DocumentTriageBulkBar } from './DocumentTriageBulkBar';
 import { SharesHubView } from './SharesHubView';
@@ -106,7 +110,21 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | DocumentCategory>('ALL');
   const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(new Set());
   const [inspectedDocId, setInspectedDocId] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<DocumentPreviewTarget | null>(null);
   const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
+
+  const openDocumentPreview = useCallback((doc: DocumentItem) => {
+    if (doc.is_folder) return;
+    setPreviewTarget({
+      id: doc.id,
+      name: doc.name,
+      mime: doc.mime_type,
+      size: doc.size,
+      uploadedByName: doc.uploaded_by_name,
+      modifiedAt: doc.modified_at,
+      fetchBlob: () => api.fetchDocumentBlob(doc.id, doc.name),
+    });
+  }, []);
   const [bulkBusyStatus, setBulkBusyStatus] = useState<DocumentReviewStatus | null>(null);
 
   // Vault folder explorer state
@@ -1007,6 +1025,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                   isOfficeStaff={isOfficeStaff}
                   busy={Boolean(inspectedDoc && reviewBusyId === inspectedDoc.id)}
                   onReview={handleReviewDocument}
+                  onPreview={openDocumentPreview}
                   onToggleVisibility={isOfficeStaff ? handleToggleVisibility : undefined}
                   onClose={() => setInspectedDocId(null)}
                 />
@@ -1221,13 +1240,23 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                         )}
 
                         {!doc.is_folder && (
-                          <a
-                            href={api.getDocumentDownloadUrl(doc.id)}
-                            className="px-2.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/20 text-xs font-semibold inline-flex items-center gap-1"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Baixar</span>
-                          </a>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openDocumentPreview(doc)}
+                              className="px-2.5 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Visualizar</span>
+                            </button>
+                            <a
+                              href={api.getDocumentDownloadUrl(doc.id)}
+                              className="px-2.5 py-1.5 rounded-lg border border-emerald-600/40 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/20 text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Baixar</span>
+                            </a>
+                          </>
                         )}
 
                         {canDelete && (
@@ -1452,6 +1481,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           </form>
         </div>
       )}
+      <DocumentPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

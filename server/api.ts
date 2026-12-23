@@ -31,7 +31,7 @@ function buildProblemRateLimitHandler(title: string, detail: string) {
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: process.env.NODE_ENV === 'production' ? 15 : 120,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   skip: isRateLimitDisabled,

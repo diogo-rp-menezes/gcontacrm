@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: contacrm-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_AUTO_SEED
+        value: "true"
+      - key: STORAGE_DRIVER
+        value: local
+      - key: VAPID_SUBJECT
+        value: mailto:suporte@contacrm.local
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true

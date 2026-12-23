@@ -3,9 +3,11 @@ import {
   Archive,
   Bell,
   CalendarClock,
+  CalendarDays,
   CheckCheck,
   FileText,
   Inbox,
+  List,
   MessageSquare,
   RefreshCw,
   Search,
@@ -36,6 +38,7 @@ import type {
 } from '../types/crm';
 import { NotificationDetailPanel } from './NotificationDetailPanel';
 import { NotificationsBulkBar } from './NotificationsBulkBar';
+import { InteractiveItemsCalendar } from './InteractiveItemsCalendar';
 import { PushNotificationsPanel } from './PushNotificationsPanel';
 
 interface NotificationsHubViewProps {
@@ -70,6 +73,7 @@ export const NotificationsHubView: React.FC<NotificationsHubViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | NotificationHubCategory>('ALL');
   const [onlyCritical, setOnlyCritical] = useState(false);
   const [search, setSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -393,6 +397,33 @@ export const NotificationsHubView: React.FC<NotificationsHubViewProps> = ({
         </div>
 
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+          <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                viewMode === 'calendar'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>Calendário</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Lista</span>
+            </button>
+          </div>
+
           <button
             type="button"
             disabled={loading || busy}
@@ -652,6 +683,76 @@ export const NotificationsHubView: React.FC<NotificationsHubViewProps> = ({
                     ? 'Nenhum aviso arquivado até o momento.'
                     : 'Ajuste os filtros ou a busca para visualizar outros registros.'}
               </p>
+            </div>
+          ) : viewMode === 'calendar' ? (
+            <div className="p-3 sm:p-4">
+              <InteractiveItemsCalendar
+                items={visibleItems}
+                getKey={(item) => item.id}
+                getDate={(item) => item.created_at}
+                getTone={(item) => {
+                  if (isNotificationCritical(item)) return 'error';
+                  const isUnread = !item.read_at && !item.archived_at;
+                  if (isUnread) return 'warning';
+                  const cat = getNotificationCategory(item);
+                  if (cat === 'message') return 'primary';
+                  return 'success';
+                }}
+                undatedLabel="Sem data"
+                emptyDayMessage="Nenhuma notificação nesta data. Clique em outro dia destacado ou alterne para Lista."
+                legend={[
+                  { tone: 'error', label: 'Crítico / SLA' },
+                  { tone: 'warning', label: 'Não lida' },
+                  { tone: 'primary', label: 'Mensagem' },
+                  { tone: 'success', label: 'Lida' },
+                ]}
+                renderItem={(item) => {
+                  const cat = getNotificationCategory(item);
+                  const critical = isNotificationCritical(item);
+                  const isSelected = item.id === selectedId;
+                  const isUnread = !item.read_at && !item.archived_at;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(item.id)}
+                      className={`w-full text-left p-3 rounded-xl border transition-colors space-y-1.5 cursor-pointer ${
+                        isSelected
+                          ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-500/50'
+                          : isUnread
+                            ? 'bg-slate-50/70 dark:bg-slate-800/35 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isUnread && (
+                            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                          )}
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {item.title}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          {formatRelativeNotificationTime(item.created_at)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                        {item.body}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+                          {NOTIFICATION_CATEGORY_LABELS[cat]}
+                        </span>
+                        {critical && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold">
+                            Crítico
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                }}
+              />
             </div>
           ) : (
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
