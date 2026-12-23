@@ -1,5 +1,11 @@
 import React from 'react';
-import { Bell, Flame, FolderOpen, LayoutGrid, MessageSquare, Plus } from 'lucide-react';
+import { LayoutGrid, Plus } from 'lucide-react';
+import {
+  PushAlertsDuotoneIcon,
+  QuickRequestDuotoneIcon,
+  SlaRadarDuotoneIcon,
+  VaultDuotoneIcon,
+} from '../icons/EnterpriseIcons';
 
 interface MobileBottomNavProps {
   isClient: boolean;
@@ -63,7 +69,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               : 'text-slate-500 dark:text-slate-400 font-medium'
           }`}
         >
-          <MessageSquare className="w-5 h-5" />
+          <QuickRequestDuotoneIcon className="w-5 h-5" />
           <span className="text-[11px] leading-tight">Solicitações</span>
         </button>
 
@@ -87,7 +93,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               : 'text-slate-500 dark:text-slate-400 font-medium'
           }`}
         >
-          <FolderOpen className="w-5 h-5" />
+          <VaultDuotoneIcon className="w-5 h-5" />
           <span className="text-[11px] leading-tight">Cofre</span>
         </button>
 
@@ -101,7 +107,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           }`}
         >
           <span className="relative">
-            <Bell className="w-5 h-5" />
+            <PushAlertsDuotoneIcon className="w-5 h-5" />
             {renderBadge(unreadCount)}
           </span>
           <span className="text-[11px] leading-tight">Alertas</span>
@@ -129,7 +135,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             : 'text-slate-500 dark:text-slate-400 font-medium'
         }`}
       >
-        <MessageSquare className="w-5 h-5" />
+        <QuickRequestDuotoneIcon className="w-5 h-5" />
         <span className="text-[11px] leading-tight">Fila</span>
       </button>
 
@@ -143,7 +149,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <span className="relative">
-          <Flame className="w-5 h-5" />
+          <SlaRadarDuotoneIcon className="w-5 h-5" />
           {renderBadge(urgentCount, 'rose')}
         </span>
         <span className="text-[11px] leading-tight">Urgentes</span>
@@ -159,7 +165,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <span className="relative">
-          <Bell className="w-5 h-5" />
+          <PushAlertsDuotoneIcon className="w-5 h-5" />
           {renderBadge(unreadCount)}
         </span>
         <span className="text-[11px] leading-tight">Alertas</span>

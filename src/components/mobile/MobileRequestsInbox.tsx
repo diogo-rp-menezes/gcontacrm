@@ -24,6 +24,7 @@ import {
   type ServiceRequest,
 } from '../../types/crm';
 import { STATUS_BADGE, renderSlaPill } from '../RequestChatView';
+import { ContaCrmLogo } from '../icons/EnterpriseIcons';
 
 interface MobileRequestsInboxProps {
   user: Me;
@@ -92,14 +93,17 @@ export const MobileRequestsInbox: React.FC<MobileRequestsInboxProps> = ({
   return (
     <div className="flex flex-col">
       {/* Compact Mobile Navy Header */}
-      <div className="-mx-4 -mt-4 px-4 pt-safe bg-[#0B132B] text-white shadow-md">
+      <div className="-mx-4 -mt-4 px-4 pt-safe bg-[#090E1A] text-white shadow-md border-b border-white/10">
         <div className="pt-3 pb-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-base font-bold leading-tight truncate">{headerTitle}</h1>
-              <p className="text-[11px] text-emerald-400 font-medium truncate mt-0.5">
-                {headerSubtitle}
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ContaCrmLogo className="w-9 h-9 rounded-xl shadow shrink-0" />
+              <div className="min-w-0">
+                <h1 className="text-base font-bold leading-tight truncate">{headerTitle}</h1>
+                <p className="text-[11px] text-emerald-400 font-medium truncate mt-0.5">
+                  {headerSubtitle}
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">

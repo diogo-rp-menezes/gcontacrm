@@ -13,6 +13,13 @@ import {
 } from 'lucide-react';
 import { api, setAuthTokens } from '../lib/api';
 import type { DemoAccount, Me } from '../types/crm';
+import {
+  ContaCrmLogo,
+  FiscalCalendarDuotoneIcon,
+  QuickRequestDuotoneIcon,
+  Security2faDuotoneIcon,
+  VaultDuotoneIcon,
+} from './icons/EnterpriseIcons';
 
 interface LoginViewProps {
   onLoginSuccess: (user: Me) => void;
@@ -135,33 +142,55 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0c1118] text-slate-100 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#090E1A] text-slate-100 flex flex-col lg:flex-row">
       {/* Editorial & Security Architecture Column */}
-      <div className="lg:w-5/12 xl:w-1/2 p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800/80 bg-gradient-to-br from-[#0f1722] via-[#111a27] to-[#0b1017]">
-        <div>
-          <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold tracking-wide uppercase">
-            <ShieldCheck className="w-4 h-4" />
-            Plataforma de Gestão Contábil
+      <div className="lg:w-5/12 xl:w-1/2 relative p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800/80 overflow-hidden bg-[#090E1A]">
+        <img
+          src="/brand/login-hero.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover opacity-75 pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-br from-[#090E1A]/95 via-[#090E1A]/85 to-[#090E1A]/55 pointer-events-none"
+        />
+
+        <div className="relative z-10">
+          <div className="flex items-center gap-3">
+            <ContaCrmLogo className="w-11 h-11 rounded-2xl shadow-lg shrink-0" />
+            <div>
+              <div className="text-lg font-bold tracking-tight text-white leading-none">
+                ContaCRM
+              </div>
+              <div className="text-xs text-emerald-400 font-medium mt-1">
+                Enterprise Accounting OS
+              </div>
+            </div>
           </div>
 
-          <h1 className="mt-6 text-3xl lg:text-4xl font-bold tracking-tight text-white leading-tight">
-            ContaCRM
-            <span className="block text-emerald-400 font-semibold text-xl lg:text-2xl mt-2">
-              Gestão Contábil, Cofre de Documentos e Portal do Cliente
-            </span>
+          <div className="mt-7 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold tracking-wide backdrop-blur-sm">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            Plataforma de Gestão Contábil & Portal do Cliente
+          </div>
+
+          <h1 className="mt-5 text-3xl lg:text-4xl font-bold tracking-tight text-white leading-tight">
+            Atendimento contábil em tempo real com{' '}
+            <span className="text-amber-400">precisão executiva</span>.
           </h1>
 
-          <p className="mt-4 text-slate-400 text-sm lg:text-base leading-relaxed max-w-xl">
+          <p className="mt-4 text-slate-300 text-sm lg:text-base leading-relaxed max-w-xl">
             Centralize o atendimento aos clientes, o controle de prazos fiscais e o compartilhamento
             seguro de documentos do seu escritório em um único ambiente.
           </p>
 
           <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-xl">
-            <div className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800">
-              <div className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+            <div className="p-3.5 rounded-2xl bg-slate-900/75 border border-white/10 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+                <Security2faDuotoneIcon className="w-4 h-4" />
                 Acesso Protegido
               </div>
-              <div className="text-sm font-medium text-slate-200 mt-1">
+              <div className="text-sm font-medium text-slate-100 mt-1.5">
                 Verificação em Duas Etapas
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -169,11 +198,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800">
-              <div className="text-xs font-semibold text-sky-400 uppercase tracking-wider">
+            <div className="p-3.5 rounded-2xl bg-slate-900/75 border border-white/10 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold text-sky-400 uppercase tracking-wider">
+                <VaultDuotoneIcon className="w-4 h-4" />
                 Cofre de Documentos
               </div>
-              <div className="text-sm font-medium text-slate-200 mt-1">
+              <div className="text-sm font-medium text-slate-100 mt-1.5">
                 Compartilhamento com Clientes
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -181,11 +211,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800">
-              <div className="text-xs font-semibold text-amber-400 uppercase tracking-wider">
+            <div className="p-3.5 rounded-2xl bg-slate-900/75 border border-white/10 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-400 uppercase tracking-wider">
+                <QuickRequestDuotoneIcon className="w-4 h-4" />
                 Atendimento Integrado
               </div>
-              <div className="text-sm font-medium text-slate-200 mt-1">
+              <div className="text-sm font-medium text-slate-100 mt-1.5">
                 Reuniões por Vídeo e Chat
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -193,11 +224,12 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800">
-              <div className="text-xs font-semibold text-purple-400 uppercase tracking-wider">
+            <div className="p-3.5 rounded-2xl bg-slate-900/75 border border-white/10 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold text-purple-300 uppercase tracking-wider">
+                <FiscalCalendarDuotoneIcon className="w-4 h-4" />
                 Calendário Fiscal
               </div>
-              <div className="text-sm font-medium text-slate-200 mt-1">
+              <div className="text-sm font-medium text-slate-100 mt-1.5">
                 Lembretes e Sincronização de Agenda
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -209,7 +241,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
         {/* Demo Quick Switcher */}
         {demoAccounts.length > 0 && (
-          <div className="mt-8 pt-6 border-t border-slate-800/90">
+          <div className="relative z-10 mt-8 pt-6 border-t border-white/10">
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />

@@ -59,6 +59,17 @@ import { PublicFormRunnerView, PublicShareRoomView } from './components/PublicVi
 import { useIsMobile } from './hooks/useIsMobile';
 import { MobileBottomNav } from './components/mobile/MobileBottomNav';
 import { MobileBottomSheet } from './components/mobile/MobileBottomSheet';
+import {
+  AuditComplianceDuotoneIcon,
+  ClientPortalDuotoneIcon,
+  ContaCrmLogo,
+  CorporateCnpjDuotoneIcon,
+  FiscalCalendarDuotoneIcon,
+  PushAlertsDuotoneIcon,
+  QuickRequestDuotoneIcon,
+  SlaRadarDuotoneIcon,
+  VaultDuotoneIcon,
+} from './components/icons/EnterpriseIcons';
 
 const DashboardView = lazy(() =>
   import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -548,25 +559,25 @@ export default function App() {
 
   const navItems = isClient
     ? [
-        { id: 'dash', label: 'Início do Portal', icon: <Home className="w-4 h-4" /> },
-        { id: 'docs', label: 'Cofre de Documentos', icon: <FolderOpen className="w-4 h-4" /> },
-        { id: 'reqs', label: 'Minhas Solicitações', icon: <Inbox className="w-4 h-4" /> },
-        { id: 'cal', label: 'Agenda Fiscal', icon: <Calendar className="w-4 h-4" /> },
-        { id: 'not', label: 'Notificações', icon: <Bell className="w-4 h-4" />, badge: unreadCount },
+        { id: 'dash', label: 'Início do Portal', icon: <ClientPortalDuotoneIcon className="w-4 h-4" /> },
+        { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
+        { id: 'reqs', label: 'Minhas Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
+        { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
+        { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
       ]
     : [
-        { id: 'dash', label: 'Painel Operacional', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { id: 'clients', label: 'Carteira de Clientes', icon: <Users className="w-4 h-4" /> },
-        { id: 'docs', label: 'Cofre de Documentos', icon: <FolderOpen className="w-4 h-4" /> },
-        { id: 'reqs', label: 'Solicitações', icon: <Inbox className="w-4 h-4" /> },
-        { id: 'cal', label: 'Agenda Fiscal', icon: <Calendar className="w-4 h-4" /> },
+        { id: 'dash', label: 'Painel Operacional', icon: <SlaRadarDuotoneIcon className="w-4 h-4" /> },
+        { id: 'clients', label: 'Carteira de Clientes', icon: <CorporateCnpjDuotoneIcon className="w-4 h-4" /> },
+        { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
+        { id: 'reqs', label: 'Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
+        { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
         { id: 'native-hub', label: 'Comunicação e Agenda', icon: <Server className="w-4 h-4" /> },
         { id: 'forms', label: 'Formulários de Coleta', icon: <ClipboardList className="w-4 h-4" /> },
         { id: 'types', label: 'Tipos de Serviço', icon: <Layers className="w-4 h-4" /> },
         { id: 'deps', label: 'Departamentos', icon: <Building2 className="w-4 h-4" /> },
         { id: 'emps', label: 'Equipe e CRC', icon: <UserCog className="w-4 h-4" /> },
-        { id: 'aud', label: 'Histórico e Auditoria', icon: <ShieldCheck className="w-4 h-4" /> },
-        { id: 'not', label: 'Notificações', icon: <Bell className="w-4 h-4" />, badge: unreadCount },
+        { id: 'aud', label: 'Histórico e Auditoria', icon: <AuditComplianceDuotoneIcon className="w-4 h-4" /> },
+        { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
       ];
 
   const sidebarContent = (
@@ -575,12 +586,10 @@ export default function App() {
         {/* Brand */}
         <div className="flex items-center justify-between px-2 pt-1">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#D97706] flex items-center justify-center font-bold text-white text-sm shadow">
-              C
-            </div>
+            <ContaCrmLogo className="w-9 h-9 rounded-xl shadow-md shrink-0" />
             <div>
-              <div className="font-bold text-base text-white leading-none">ContaCRM</div>
-              <div className="text-[10px] text-emerald-400 font-medium mt-0.5">Gestão Contábil & Portal</div>
+              <div className="font-bold text-base text-white leading-none tracking-tight">ContaCRM</div>
+              <div className="text-[10px] text-emerald-400 font-medium mt-0.5">Enterprise Suite</div>
             </div>
           </div>
           <button
@@ -681,7 +690,7 @@ export default function App() {
       {/* Desktop Sidebar (Hidden in Focus Mode) */}
       {!isFocusActive && (
         <aside className="hidden lg:block w-64 shrink-0 p-3">
-          <div className="sticky top-3 h-[calc(100vh-24px)] overflow-y-auto rounded-2xl bg-[#0B132B] border border-slate-800 p-3.5 text-slate-100 shadow-xl">
+          <div className="sticky top-3 h-[calc(100vh-24px)] overflow-y-auto rounded-2xl bg-[#090E1A] border border-slate-800/90 p-3.5 text-slate-100 shadow-2xl">
             {sidebarContent}
           </div>
         </aside>

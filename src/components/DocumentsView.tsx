@@ -580,13 +580,20 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-            Cofre de Documentos e Triagem
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Valide arquivos recebidos, acompanhe pendências por cliente e organize pastas do cofre.
-          </p>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <img
+            src="/brand/vault-3d.jpg"
+            alt="Cofre Digital ContaCRM"
+            className="w-12 h-12 rounded-2xl object-cover border border-slate-200 dark:border-slate-700/80 shadow-md shrink-0"
+          />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white leading-tight">
+              Cofre de Documentos e Triagem
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Valide arquivos recebidos, acompanhe pendências por cliente e organize pastas do cofre.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap xl:flex-nowrap items-center lg:justify-end gap-2 shrink-0">
@@ -858,8 +865,15 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                   Carregando fila de triagem documental...
                 </div>
               ) : filteredTriageDocs.length === 0 ? (
-                <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Nenhum documento encontrado para os filtros aplicados.
+                <div className="p-10 flex flex-col items-center justify-center text-center gap-3">
+                  <img
+                    src="/brand/vault-3d.jpg"
+                    alt="Cofre Digital vazio"
+                    className="w-28 h-20 rounded-2xl object-cover border border-slate-200 dark:border-slate-800 shadow-sm opacity-90"
+                  />
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Nenhum documento encontrado para os filtros aplicados.
+                  </div>
                 </div>
               ) : (
                 <div className="overflow-x-auto">

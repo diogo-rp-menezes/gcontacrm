@@ -320,7 +320,7 @@ export const MobileRequestChat: React.FC<MobileRequestChatProps> = ({
       />
 
       {/* Top Full-Screen Chat Header */}
-      <header className="px-2.5 py-2 pt-safe bg-[#0B132B] text-white shrink-0 flex items-center gap-2 shadow-md">
+      <header className="px-2.5 py-2 pt-safe bg-[#090E1A] text-white shrink-0 flex items-center gap-2 shadow-md border-b border-white/10">
         <button
           type="button"
           onClick={onBack}
