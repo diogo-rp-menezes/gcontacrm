@@ -7,6 +7,7 @@ import {
   canAccessRequest,
   createNotification,
   db,
+  ensureClientVaultFolder,
   getAccessibleClientsScope,
   getAuthContextByUserId,
   getClientPermissions,
@@ -19,6 +20,7 @@ import {
   syncObligationsForClients,
   writeAuditLog,
 } from '../db';
+import { singleSafeUpload } from '../upload';
 import {
   buildFiscalCalendarIcs,
   buildTasksCsv,
@@ -91,10 +93,12 @@ import type {
   FiscalTaskStatus,
   NotificationItem,
   Obligation,
+  ObligationDeliveryMode,
   ObligationFrequency,
   ObligationReminder,
   ObligationScope,
   ObligationStatus,
+  ObligationTargetScope,
   ObligationTemplate,
   ReminderChannel,
   RequestPriority,
@@ -1591,10 +1595,36 @@ officeRouter.delete(
 
 /* ---- OBLIGATION TEMPLATES ---- */
 
+function normalizeDeliveryMode(raw: unknown): ObligationDeliveryMode {
+  return raw === 'client_tax' || raw === 'client_doc' ? raw : 'internal';
+}
+
+function normalizeTargetScope(raw: unknown): ObligationTargetScope {
+  return raw === 'selected_clients' ? 'selected_clients' : 'by_regime';
+}
+
+function normalizeFrequency(raw: unknown): ObligationFrequency {
+  if (raw === 'quarterly' || raw === 'yearly' || raw === 'once') return raw;
+  return 'monthly';
+}
+
+function inferDocumentCategory(scope: string): DocumentCategory {
+  const s = scope.toUpperCase();
+  if (s === 'TRABALHISTA') return 'DP';
+  if (s === 'SOCIETARIO') return 'SOCIETARIO';
+  return 'FISCAL';
+}
+
 function mapTemplateRow(r: Record<string, unknown>): ObligationTemplate {
-  let rule: { day?: number; frequency?: string; business_day_adjust?: 'previous' | 'next' | 'none' } = {};
+  let rule: {
+    day?: number;
+    frequency?: string;
+    business_day_adjust?: 'previous' | 'next' | 'none';
+    months?: number[];
+  } = {};
   let regimes: TaxRegime[] = [];
   let channels: ReminderChannel[] = ['email', 'whatsapp'];
+  let targetClientIds: string[] = [];
   try {
     rule = JSON.parse(String(r.due_rule_json || '{}'));
   } catch {
@@ -1610,11 +1640,24 @@ function mapTemplateRow(r: Record<string, unknown>): ObligationTemplate {
   } catch {
     channels = ['email', 'whatsapp'];
   }
+  try {
+    const parsed = JSON.parse(String(r.target_client_ids_json || '[]'));
+    targetClientIds = Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    targetClientIds = [];
+  }
 
   const day = Number(rule.day || 20);
-  const frequency: ObligationFrequency =
-    rule.frequency === 'quarterly' || rule.frequency === 'yearly' ? rule.frequency : 'monthly';
-  const adjust = rule.business_day_adjust === 'next' ? 'next' : 'previous';
+  const frequency = normalizeFrequency(rule.frequency);
+  const adjust: 'previous' | 'next' | 'none' =
+    rule.business_day_adjust === 'next'
+      ? 'next'
+      : rule.business_day_adjust === 'none'
+        ? 'none'
+        : 'previous';
+  const months = Array.isArray(rule.months)
+    ? rule.months.map((m) => Number(m)).filter((m) => Number.isFinite(m) && m >= 1 && m <= 12)
+    : undefined;
 
   return {
     id: String(r.id),
@@ -1631,8 +1674,15 @@ function mapTemplateRow(r: Record<string, unknown>): ObligationTemplate {
       day,
       frequency,
       business_day_adjust: adjust,
+      ...(months && months.length > 0 ? { months } : {}),
     },
     regimes,
+    delivery_mode: normalizeDeliveryMode(r.delivery_mode),
+    competence_offset: Number(r.competence_offset ?? 0),
+    target_scope: normalizeTargetScope(r.target_scope),
+    target_client_ids: targetClientIds,
+    vault_folder_name: r.vault_folder_name ? String(r.vault_folder_name) : null,
+    client_reminder_days_before: Number(r.client_reminder_days_before ?? 3),
     reminder_days_before: Number(r.reminder_days_before ?? 5),
     reminder_channels: channels,
     auto_task_days_before: Number(r.auto_task_days_before ?? 7),
@@ -1674,19 +1724,49 @@ officeRouter.post(
       28,
       Math.max(1, Number(req.body?.due_rule?.day ?? req.body?.day ?? 20)),
     );
-    const adjust =
-      (req.body?.due_rule?.business_day_adjust ?? req.body?.business_day_adjust) === 'next'
-        ? 'next'
-        : 'previous';
-    const regimes: TaxRegime[] = Array.isArray(req.body?.regimes) ? req.body.regimes : ['SIMPLES'];
+    const frequency = normalizeFrequency(req.body?.due_rule?.frequency ?? req.body?.frequency);
+    const rawAdjust = req.body?.due_rule?.business_day_adjust ?? req.body?.business_day_adjust;
+    const adjust: 'previous' | 'next' | 'none' =
+      rawAdjust === 'next' ? 'next' : rawAdjust === 'none' ? 'none' : 'previous';
+    const rawMonths = req.body?.due_rule?.months ?? req.body?.months;
+    const months = Array.isArray(rawMonths)
+      ? rawMonths.map((m: unknown) => Number(m)).filter((m: number) => Number.isFinite(m) && m >= 1 && m <= 12)
+      : undefined;
+    const targetScope = normalizeTargetScope(req.body?.target_scope);
+    const targetClientIds: string[] = Array.isArray(req.body?.target_client_ids)
+      ? req.body.target_client_ids.map(String).filter(Boolean)
+      : [];
+    const regimes: TaxRegime[] = Array.isArray(req.body?.regimes)
+      ? req.body.regimes
+      : targetScope === 'selected_clients'
+        ? []
+        : ['SIMPLES'];
+    const deliveryMode = normalizeDeliveryMode(req.body?.delivery_mode);
+    const competenceOffset = Number.isFinite(Number(req.body?.competence_offset))
+      ? Number(req.body.competence_offset)
+      : 0;
+    const vaultFolderName = req.body?.vault_folder_name
+      ? String(req.body.vault_folder_name).trim() || null
+      : null;
+    const clientReminderDaysBefore = Math.max(1, Number(req.body?.client_reminder_days_before ?? 3));
     const reminderDaysBefore = Math.max(1, Number(req.body?.reminder_days_before ?? 5));
     const reminderChannels: ReminderChannel[] = Array.isArray(req.body?.reminder_channels)
       ? req.body.reminder_channels
       : ['email', 'whatsapp'];
     const autoTaskDaysBefore = Math.max(1, Number(req.body?.auto_task_days_before ?? 7));
 
-    if (!code || !name || regimes.length === 0) {
-      sendProblem(res, 422, 'Dados inválidos', 'Informe código, nome e ao menos um regime tributário.');
+    if (
+      !code ||
+      !name ||
+      (targetScope === 'by_regime' && regimes.length === 0) ||
+      (targetScope === 'selected_clients' && targetClientIds.length === 0)
+    ) {
+      sendProblem(
+        res,
+        422,
+        'Dados inválidos',
+        'Informe código, nome e ao menos um regime tributário ou cliente selecionado.',
+      );
       return;
     }
 
@@ -1702,8 +1782,10 @@ officeRouter.post(
     db.prepare(
       `INSERT INTO obligation_templates (
         id, code, name, scope, jurisdiction, department_id, due_rule_json,
-        regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before, active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before,
+        delivery_mode, competence_offset, target_scope, target_client_ids_json,
+        vault_folder_name, client_reminder_days_before, active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     ).run(
       id,
       code,
@@ -1711,11 +1793,22 @@ officeRouter.post(
       scope,
       jurisdiction,
       departmentId,
-      JSON.stringify({ day, frequency: 'monthly', business_day_adjust: adjust }),
+      JSON.stringify({
+        day,
+        frequency,
+        business_day_adjust: adjust,
+        ...(months && months.length > 0 ? { months } : {}),
+      }),
       JSON.stringify(regimes),
       reminderDaysBefore,
       JSON.stringify(reminderChannels),
       autoTaskDaysBefore,
+      deliveryMode,
+      competenceOffset,
+      targetScope,
+      JSON.stringify(targetClientIds),
+      vaultFolderName,
+      clientReminderDaysBefore,
       iso,
     );
 
@@ -1728,7 +1821,7 @@ officeRouter.post(
       action: 'obligation_template.created',
       entityType: 'obligation_template',
       entityId: id,
-      after: { code, name, scope, day, regimes },
+      after: { code, name, scope, day, frequency, delivery_mode: deliveryMode, target_scope: targetScope, regimes },
     });
 
     const row = db
@@ -1779,16 +1872,52 @@ officeRouter.put(
       rawDay !== undefined
         ? Math.min(28, Math.max(1, Number(rawDay)))
         : mappedCurrent.due_rule.day;
+    const rawFreq = req.body?.due_rule?.frequency ?? req.body?.frequency;
+    const frequency = rawFreq !== undefined ? normalizeFrequency(rawFreq) : mappedCurrent.frequency;
     const rawAdjust = req.body?.due_rule?.business_day_adjust ?? req.body?.business_day_adjust;
-    const adjust =
+    const adjust: 'previous' | 'next' | 'none' =
       rawAdjust !== undefined
         ? rawAdjust === 'next'
           ? 'next'
-          : 'previous'
+          : rawAdjust === 'none'
+            ? 'none'
+            : 'previous'
         : mappedCurrent.due_rule.business_day_adjust;
+    const rawMonths = req.body?.due_rule?.months ?? req.body?.months;
+    const months =
+      rawMonths !== undefined
+        ? Array.isArray(rawMonths)
+          ? rawMonths.map((m: unknown) => Number(m)).filter((m: number) => Number.isFinite(m) && m >= 1 && m <= 12)
+          : undefined
+        : mappedCurrent.due_rule.months;
     const regimes: TaxRegime[] = Array.isArray(req.body?.regimes)
       ? req.body.regimes
       : mappedCurrent.regimes;
+    const deliveryMode =
+      req.body?.delivery_mode !== undefined
+        ? normalizeDeliveryMode(req.body.delivery_mode)
+        : mappedCurrent.delivery_mode;
+    const competenceOffset =
+      req.body?.competence_offset !== undefined
+        ? Number(req.body.competence_offset)
+        : mappedCurrent.competence_offset;
+    const targetScope =
+      req.body?.target_scope !== undefined
+        ? normalizeTargetScope(req.body.target_scope)
+        : mappedCurrent.target_scope;
+    const targetClientIds: string[] = Array.isArray(req.body?.target_client_ids)
+      ? req.body.target_client_ids.map(String).filter(Boolean)
+      : mappedCurrent.target_client_ids;
+    const vaultFolderName =
+      req.body?.vault_folder_name !== undefined
+        ? req.body.vault_folder_name
+          ? String(req.body.vault_folder_name).trim()
+          : null
+        : mappedCurrent.vault_folder_name;
+    const clientReminderDaysBefore =
+      req.body?.client_reminder_days_before !== undefined
+        ? Math.max(1, Number(req.body.client_reminder_days_before))
+        : mappedCurrent.client_reminder_days_before;
     const reminderDaysBefore =
       req.body?.reminder_days_before !== undefined
         ? Math.max(1, Number(req.body.reminder_days_before))
@@ -1807,7 +1936,10 @@ officeRouter.put(
       `UPDATE obligation_templates
        SET code = ?, name = ?, scope = ?, jurisdiction = ?, department_id = ?,
            due_rule_json = ?, regimes_json = ?, reminder_days_before = ?,
-           reminder_channels_json = ?, auto_task_days_before = ?, active = ?
+           reminder_channels_json = ?, auto_task_days_before = ?,
+           delivery_mode = ?, competence_offset = ?, target_scope = ?,
+           target_client_ids_json = ?, vault_folder_name = ?,
+           client_reminder_days_before = ?, active = ?
        WHERE id = ?`,
     ).run(
       code,
@@ -1815,11 +1947,22 @@ officeRouter.put(
       scope,
       jurisdiction,
       departmentId,
-      JSON.stringify({ day, frequency: 'monthly', business_day_adjust: adjust }),
+      JSON.stringify({
+        day,
+        frequency,
+        business_day_adjust: adjust,
+        ...(months && months.length > 0 ? { months } : {}),
+      }),
       JSON.stringify(regimes),
       reminderDaysBefore,
       JSON.stringify(reminderChannels),
       autoTaskDaysBefore,
+      deliveryMode,
+      competenceOffset,
+      targetScope,
+      JSON.stringify(targetClientIds),
+      vaultFolderName,
+      clientReminderDaysBefore,
       active,
       tplId,
     );
@@ -1830,7 +1973,7 @@ officeRouter.put(
       action: 'obligation_template.updated',
       entityType: 'obligation_template',
       entityId: tplId,
-      after: { code, name, day, regimes, active: Boolean(active) },
+      after: { code, name, day, frequency, delivery_mode: deliveryMode, target_scope: targetScope, regimes, active: Boolean(active) },
     });
 
     const row = db
@@ -1883,22 +2026,36 @@ officeRouter.delete(
 
 /* ---- OBLIGATIONS & FISCAL CALENDAR ---- */
 
+function isObligationVisibleToClient(row: Record<string, unknown>): boolean {
+  const mode = normalizeDeliveryMode(row.delivery_mode);
+  if (mode === 'internal') return false;
+  return Boolean(row.published_to_client_at);
+}
+
 function mapObligationRow(r: Record<string, unknown>, todayIso: string): Obligation {
   const dueDate = String(r.due_date);
   const doneAt = r.done_at ? String(r.done_at) : null;
   const storedStatus: ObligationStatus = r.status === 'done' || doneAt ? 'done' : 'pending';
   const computedStatus = computeObligationStatus(storedStatus, dueDate, todayIso);
   let channels: ReminderChannel[] = ['email', 'whatsapp'];
+  let frequency: ObligationFrequency = 'monthly';
   try {
     channels = JSON.parse(String(r.reminder_channels_json || '["email","whatsapp"]'));
   } catch {
     channels = ['email', 'whatsapp'];
+  }
+  try {
+    const parsedRule = JSON.parse(String(r.due_rule_json || '{}'));
+    frequency = normalizeFrequency(parsedRule.frequency);
+  } catch {
+    frequency = 'monthly';
   }
 
   const daysUntil = daysUntilDate(dueDate, todayIso);
   const remCount = Number(r.reminders_count || 0);
   const linkedTaskId = r.linked_task_id ? String(r.linked_task_id) : null;
   const linkedTaskStatus = (r.linked_task_status as FiscalTaskStatus) || null;
+  const deliveryMode = normalizeDeliveryMode(r.delivery_mode);
 
   return {
     id: String(r.id),
@@ -1913,6 +2070,9 @@ function mapObligationRow(r: Record<string, unknown>, todayIso: string): Obligat
     scope: (r.scope as ObligationScope) || 'FEDERAL',
     jurisdiction: String(r.jurisdiction || 'Nacional'),
     department_id: r.department_id ? String(r.department_id) : null,
+    department_name: r.department_name ? String(r.department_name) : null,
+    frequency,
+    delivery_mode: deliveryMode,
     competence: String(r.competence),
     due_date: dueDate,
     status: computedStatus,
@@ -1930,6 +2090,21 @@ function mapObligationRow(r: Record<string, unknown>, todayIso: string): Obligat
     linked_task_status: linkedTaskStatus,
     done_at: doneAt,
     done_by: r.done_by ? String(r.done_by) : null,
+    document_id: r.document_id ? String(r.document_id) : null,
+    document_name: r.document_name ? String(r.document_name) : null,
+    published_to_client_at: r.published_to_client_at ? String(r.published_to_client_at) : null,
+    tax_amount_cents:
+      r.tax_amount_cents !== null && r.tax_amount_cents !== undefined
+        ? Number(r.tax_amount_cents)
+        : null,
+    client_paid_at: r.client_paid_at ? String(r.client_paid_at) : null,
+    payment_receipt_document_id: r.payment_receipt_document_id
+      ? String(r.payment_receipt_document_id)
+      : null,
+    payment_receipt_name: r.payment_receipt_name ? String(r.payment_receipt_name) : null,
+    completion_note: r.completion_note ? String(r.completion_note) : null,
+    rectified_at: r.rectified_at ? String(r.rectified_at) : null,
+    vault_folder_name: r.vault_folder_name ? String(r.vault_folder_name) : null,
   };
 }
 
@@ -1940,7 +2115,13 @@ const OBLIGATION_QUERY = `
          c.phone as client_phone,
          c.tax_regime as client_regime,
          t.code, t.name, t.scope, t.jurisdiction, t.department_id,
+         d.name as department_name,
+         t.due_rule_json,
+         t.delivery_mode,
+         t.vault_folder_name,
          t.reminder_days_before, t.reminder_channels_json, t.auto_task_days_before,
+         doc.name as document_name,
+         rec.name as payment_receipt_name,
          (SELECT COUNT(*) FROM obligation_reminders r WHERE r.obligation_id = o.id) as reminders_count,
          (SELECT MAX(r.sent_at) FROM obligation_reminders r WHERE r.obligation_id = o.id) as last_reminder_at,
          (SELECT ft.id FROM fiscal_tasks ft WHERE ft.obligation_id = o.id LIMIT 1) as linked_task_id,
@@ -1948,6 +2129,9 @@ const OBLIGATION_QUERY = `
   FROM client_obligations o
   JOIN clients c ON c.id = o.client_id
   JOIN obligation_templates t ON t.id = o.template_id
+  LEFT JOIN departments d ON d.id = t.department_id
+  LEFT JOIN documents doc ON doc.id = o.document_id
+  LEFT JOIN documents rec ON rec.id = o.payment_receipt_document_id
 `;
 
 officeRouter.get('/obligations', requireAuth, (req: AuthedRequest, res) => {
@@ -1964,16 +2148,17 @@ officeRouter.get('/obligations', requireAuth, (req: AuthedRequest, res) => {
     .all() as Record<string, unknown>[];
 
   const mapped = rows
-    .filter((r) =>
-      canAccessObligation(
+    .filter((r) => {
+      if (auth.role === 'client_user' && !isObligationVisibleToClient(r)) return false;
+      return canAccessObligation(
         auth,
         {
           client_id: String(r.client_id),
           department_id: r.department_id ? String(r.department_id) : null,
         },
         scope,
-      ),
-    )
+      );
+    })
     .map((r) => mapObligationRow(r, todayIso))
     .filter((o) => {
       if (clientIdFilter && o.client_id !== clientIdFilter) return false;
@@ -2388,6 +2573,478 @@ officeRouter.patch('/obligations/:id', requireAuth, (req: AuthedRequest, res) =>
   res.json(mapObligationRow(updated, todayIso));
 });
 
+officeRouter.post(
+  '/obligations/single',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  singleSafeUpload('file'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const name = String(req.body?.name || '').trim();
+    const scope = (req.body?.scope as ObligationScope) || 'FEDERAL';
+    const jurisdiction = String(req.body?.jurisdiction || 'Nacional').trim();
+    const departmentId = req.body?.department_id ? String(req.body.department_id) : null;
+    const deliveryMode = normalizeDeliveryMode(req.body?.delivery_mode);
+    const dueDate = String(req.body?.due_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const competence = String(req.body?.competence || dueDate.slice(0, 7));
+    const vaultFolderName = req.body?.vault_folder_name
+      ? String(req.body.vault_folder_name).trim()
+      : deliveryMode === 'client_tax'
+        ? 'Fiscal / Guias Avulsas'
+        : deliveryMode === 'client_doc'
+          ? 'Documentos Entregues'
+          : 'Interno / Avulsas';
+    const completionNote = req.body?.completion_note
+      ? String(req.body.completion_note).trim()
+      : null;
+    const rawAmount = req.body?.tax_amount_cents;
+    const taxAmountCents =
+      rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== ''
+        ? Math.max(0, Math.round(Number(rawAmount)))
+        : null;
+
+    let clientIds: string[] = [];
+    if (Array.isArray(req.body?.client_ids)) {
+      clientIds = req.body.client_ids.map(String).filter(Boolean);
+    } else if (typeof req.body?.client_ids === 'string' && req.body.client_ids.trim()) {
+      try {
+        const parsed = JSON.parse(req.body.client_ids);
+        if (Array.isArray(parsed)) clientIds = parsed.map(String).filter(Boolean);
+      } catch {
+        clientIds = req.body.client_ids.split(',').map((s: string) => s.trim()).filter(Boolean);
+      }
+    } else if (req.body?.client_id) {
+      clientIds = [String(req.body.client_id)];
+    }
+
+    if (!name || clientIds.length === 0) {
+      sendProblem(res, 422, 'Dados incompletos', 'Informe o nome da tarefa única e ao menos um cliente.');
+      return;
+    }
+
+    for (const cid of clientIds) {
+      if (!canAccessClient(auth, cid)) {
+        sendProblem(res, 403, 'Acesso negado', 'Você não tem permissão para criar tarefa para um dos clientes selecionados.');
+        return;
+      }
+    }
+
+    const iso = new Date().toISOString();
+    const todayIso = iso.slice(0, 10);
+    const baseCode = String(req.body?.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 14);
+    const uniqueCode = `${baseCode || 'AVULSA'}-${newId().slice(0, 5).toUpperCase()}`;
+    const tplId = newId();
+    const uploadedFile = req.file;
+    const hasFile = Boolean(uploadedFile);
+    const createdIds: string[] = [];
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO obligation_templates (
+           id, code, name, scope, jurisdiction, department_id, due_rule_json,
+           regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before,
+           delivery_mode, competence_offset, target_scope, target_client_ids_json,
+           vault_folder_name, client_reminder_days_before, active, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 5, '["email","whatsapp"]', 7, ?, 0, 'selected_clients', ?, ?, 3, 1, ?)`,
+      ).run(
+        tplId,
+        uniqueCode,
+        name,
+        scope,
+        jurisdiction,
+        departmentId,
+        JSON.stringify({ day: Number(dueDate.slice(8, 10)) || 20, frequency: 'once', business_day_adjust: 'none' }),
+        deliveryMode,
+        JSON.stringify(clientIds),
+        vaultFolderName,
+        iso,
+      );
+
+      for (const cid of clientIds) {
+        const obId = newId();
+        let docId: string | null = null;
+        if (hasFile && uploadedFile) {
+          const clientVisible = deliveryMode !== 'internal';
+          const docCategory = inferDocumentCategory(scope);
+          const folderId = ensureClientVaultFolder(
+            cid,
+            vaultFolderName,
+            auth.user_id,
+            auth.name,
+            clientVisible,
+            docCategory,
+          );
+          docId = newId();
+          db.prepare(
+            `INSERT INTO documents (
+               id, client_id, parent_folder_id, name, mime_type, size, is_folder, client_visible,
+               review_status, review_note, reviewed_by, reviewed_by_name, reviewed_at,
+               category, competence, storage_name, uploaded_by, uploaded_by_name, modified_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'APPROVED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            docId,
+            cid,
+            folderId,
+            uploadedFile.originalname,
+            uploadedFile.mimetype || 'application/octet-stream',
+            uploadedFile.size || 0,
+            clientVisible ? 1 : 0,
+            completionNote,
+            auth.user_id,
+            auth.name,
+            iso,
+            docCategory,
+            competence,
+            uploadedFile.filename,
+            auth.user_id,
+            auth.name,
+            iso,
+          );
+        }
+
+        const initialStatus = hasFile ? 'done' : computeObligationStatus('pending', dueDate, todayIso);
+        const publishedAt = hasFile && deliveryMode !== 'internal' ? iso : null;
+
+        db.prepare(
+          `INSERT INTO client_obligations (
+             id, client_id, template_id, competence, due_date, status,
+             done_at, done_by, document_id, published_to_client_at,
+             tax_amount_cents, completion_note
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          obId,
+          cid,
+          tplId,
+          competence,
+          dueDate,
+          initialStatus,
+          hasFile ? iso : null,
+          hasFile ? auth.name : null,
+          docId,
+          publishedAt,
+          taxAmountCents,
+          completionNote,
+        );
+
+        if (publishedAt) {
+          const clientUsers = db
+            .prepare(`SELECT user_id FROM client_users WHERE client_id = ?`)
+            .all(cid) as { user_id: string }[];
+          for (const cu of clientUsers) {
+            createNotification({
+              userId: cu.user_id,
+              type: deliveryMode === 'client_tax' ? 'tax.published' : 'document.delivered',
+              title: deliveryMode === 'client_tax' ? `Nova guia disponível: ${name}` : `Novo documento entregue: ${name}`,
+              body: `Competência ${competence} • Prazo ${dueDate.split('-').reverse().join('/')}.`,
+              entityType: 'obligation',
+              entityId: obId,
+            });
+          }
+        }
+
+        createdIds.push(obId);
+      }
+    });
+
+    tx();
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'obligation.single_created',
+      entityType: 'obligation',
+      entityId: createdIds[0] || tplId,
+      after: { name, delivery_mode: deliveryMode, clients_count: clientIds.length, with_file: hasFile },
+    });
+
+    const created = createdIds
+      .map((id) => db.prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`).get(id) as Record<string, unknown> | undefined)
+      .filter((r): r is Record<string, unknown> => Boolean(r))
+      .map((r) => mapObligationRow(r, todayIso));
+
+    res.status(201).json({ data: created, created_count: created.length });
+  },
+);
+
+officeRouter.post(
+  '/obligations/:id/execute',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  singleSafeUpload('file'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const obId = req.params.id;
+    const row = db
+      .prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`)
+      .get(obId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      sendProblem(res, 404, 'Não encontrado', 'Obrigação fiscal não localizada.');
+      return;
+    }
+
+    if (
+      !canAccessObligation(auth, {
+        client_id: String(row.client_id),
+        department_id: row.department_id ? String(row.department_id) : null,
+      })
+    ) {
+      sendProblem(res, 403, 'Acesso negado', 'Sem permissão para executar esta obrigação.');
+      return;
+    }
+
+    const deliveryMode = normalizeDeliveryMode(row.delivery_mode);
+    const iso = new Date().toISOString();
+    const todayIso = iso.slice(0, 10);
+    const uploadedFile = req.file;
+    const nextDueDate = req.body?.due_date ? String(req.body.due_date).slice(0, 10) : String(row.due_date);
+    const completionNote =
+      req.body?.completion_note !== undefined
+        ? String(req.body.completion_note).trim() || null
+        : row.completion_note
+          ? String(row.completion_note)
+          : null;
+    const rawAmount = req.body?.tax_amount_cents;
+    const taxAmountCents =
+      rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== ''
+        ? Math.max(0, Math.round(Number(rawAmount)))
+        : row.tax_amount_cents !== null && row.tax_amount_cents !== undefined
+          ? Number(row.tax_amount_cents)
+          : null;
+    const publishFlag = req.body?.publish_to_client !== 'false' && req.body?.publish_to_client !== false;
+    const wasAlreadyPublished = Boolean(row.published_to_client_at);
+
+    let docId: string | null = row.document_id ? String(row.document_id) : null;
+
+    const tx = db.transaction(() => {
+      if (uploadedFile) {
+        const clientVisible = deliveryMode !== 'internal' && publishFlag;
+        const docCategory = inferDocumentCategory(String(row.scope || 'FEDERAL'));
+        const folderPath = row.vault_folder_name
+          ? String(row.vault_folder_name)
+          : deliveryMode === 'client_tax'
+            ? `Fiscal / Guias ${row.code}`
+            : deliveryMode === 'client_doc'
+              ? `Documentos / ${row.code}`
+              : `Interno / Recibos ${row.code}`;
+        const folderId = ensureClientVaultFolder(
+          String(row.client_id),
+          folderPath,
+          auth.user_id,
+          auth.name,
+          clientVisible,
+          docCategory,
+        );
+        docId = newId();
+        db.prepare(
+          `INSERT INTO documents (
+             id, client_id, parent_folder_id, name, mime_type, size, is_folder, client_visible,
+             review_status, review_note, reviewed_by, reviewed_by_name, reviewed_at,
+             category, competence, storage_name, uploaded_by, uploaded_by_name, modified_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'APPROVED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          docId,
+          String(row.client_id),
+          folderId,
+          uploadedFile.originalname,
+          uploadedFile.mimetype || 'application/octet-stream',
+          uploadedFile.size || 0,
+          clientVisible ? 1 : 0,
+          completionNote,
+          auth.user_id,
+          auth.name,
+          iso,
+          docCategory,
+          String(row.competence),
+          uploadedFile.filename,
+          auth.user_id,
+          auth.name,
+          iso,
+        );
+      }
+
+      const publishedAt =
+        deliveryMode !== 'internal' && publishFlag
+          ? row.published_to_client_at
+            ? String(row.published_to_client_at)
+            : iso
+          : row.published_to_client_at
+            ? String(row.published_to_client_at)
+            : null;
+      const rectifiedAt =
+        wasAlreadyPublished && (Boolean(uploadedFile) || req.body?.tax_amount_cents !== undefined || req.body?.due_date !== undefined)
+          ? iso
+          : row.rectified_at
+            ? String(row.rectified_at)
+            : null;
+
+      db.prepare(
+        `UPDATE client_obligations
+         SET status = 'done', done_at = ?, done_by = ?, due_date = ?,
+             document_id = ?, published_to_client_at = ?, tax_amount_cents = ?,
+             completion_note = ?, rectified_at = ?
+         WHERE id = ?`,
+      ).run(
+        iso,
+        auth.name,
+        nextDueDate,
+        docId,
+        publishedAt,
+        taxAmountCents,
+        completionNote,
+        rectifiedAt,
+        obId,
+      );
+
+      db.prepare(
+        `UPDATE fiscal_tasks SET status = 'DONE', completed_at = ?, completed_by = ?
+         WHERE obligation_id = ? AND status != 'DONE'`,
+      ).run(iso, auth.name, obId);
+
+      if (deliveryMode !== 'internal' && publishedAt) {
+        const clientUsers = db
+          .prepare(`SELECT user_id FROM client_users WHERE client_id = ?`)
+          .all(String(row.client_id)) as { user_id: string }[];
+        const label = wasAlreadyPublished ? 'Retificada' : 'Disponível';
+        for (const cu of clientUsers) {
+          createNotification({
+            userId: cu.user_id,
+            type: deliveryMode === 'client_tax' ? 'tax.published' : 'document.delivered',
+            title:
+              deliveryMode === 'client_tax'
+                ? `Guia ${label}: ${row.code} (${row.competence})`
+                : `Documento ${label}: ${row.name} (${row.competence})`,
+            body: `Prazo ${nextDueDate.split('-').reverse().join('/')}${completionNote ? ` • ${completionNote}` : ''}`,
+            entityType: 'obligation',
+            entityId: obId,
+          });
+        }
+      }
+    });
+
+    tx();
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: wasAlreadyPublished ? 'obligation.rectified' : 'obligation.executed',
+      entityType: 'obligation',
+      entityId: obId,
+      after: {
+        code: row.code,
+        competence: row.competence,
+        delivery_mode: deliveryMode,
+        document_id: docId,
+        tax_amount_cents: taxAmountCents,
+      },
+    });
+
+    const updated = db
+      .prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`)
+      .get(obId) as Record<string, unknown>;
+    res.json(mapObligationRow(updated, todayIso));
+  },
+);
+
+officeRouter.post(
+  '/obligations/:id/client-payment',
+  requireAuth,
+  singleSafeUpload('file'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const obId = req.params.id;
+    const row = db
+      .prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`)
+      .get(obId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      sendProblem(res, 404, 'Não encontrado', 'Obrigação não localizada.');
+      return;
+    }
+
+    if (auth.role === 'client_user') {
+      if (auth.client_id !== String(row.client_id) || !isObligationVisibleToClient(row)) {
+        sendProblem(res, 403, 'Acesso negado', 'Sem permissão para atualizar esta guia.');
+        return;
+      }
+    } else if (
+      !canAccessObligation(auth, {
+        client_id: String(row.client_id),
+        department_id: row.department_id ? String(row.department_id) : null,
+      })
+    ) {
+      sendProblem(res, 403, 'Acesso negado', 'Sem permissão para atualizar esta guia.');
+      return;
+    }
+
+    const paid = req.body?.paid !== 'false' && req.body?.paid !== false;
+    const iso = new Date().toISOString();
+    const todayIso = iso.slice(0, 10);
+    const uploadedFile = req.file;
+    let receiptDocId: string | null = row.payment_receipt_document_id
+      ? String(row.payment_receipt_document_id)
+      : null;
+
+    const tx = db.transaction(() => {
+      if (uploadedFile) {
+        const folderId = ensureClientVaultFolder(
+          String(row.client_id),
+          'Fiscal / Comprovantes de Pagamento',
+          auth.user_id,
+          auth.name,
+          true,
+          'FISCAL',
+        );
+        receiptDocId = newId();
+        db.prepare(
+          `INSERT INTO documents (
+             id, client_id, parent_folder_id, name, mime_type, size, is_folder, client_visible,
+             review_status, category, competence, storage_name, uploaded_by, uploaded_by_name, modified_at
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 'APPROVED', 'FISCAL', ?, ?, ?, ?, ?)`,
+        ).run(
+          receiptDocId,
+          String(row.client_id),
+          folderId,
+          uploadedFile.originalname,
+          uploadedFile.mimetype || 'application/octet-stream',
+          uploadedFile.size || 0,
+          String(row.competence),
+          uploadedFile.filename,
+          auth.user_id,
+          auth.name,
+          iso,
+        );
+      }
+
+      db.prepare(
+        `UPDATE client_obligations
+         SET client_paid_at = ?, payment_receipt_document_id = ?
+         WHERE id = ?`,
+      ).run(paid ? iso : null, receiptDocId, obId);
+    });
+
+    tx();
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: paid ? 'obligation.client_marked_paid' : 'obligation.client_unmarked_paid',
+      entityType: 'obligation',
+      entityId: obId,
+      after: { code: row.code, competence: row.competence, paid, receipt_document_id: receiptDocId },
+    });
+
+    const updated = db
+      .prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`)
+      .get(obId) as Record<string, unknown>;
+    res.json(mapObligationRow(updated, todayIso));
+  },
+);
+
 officeRouter.get('/obligations/export.ics', requireAuth, (req: AuthedRequest, res) => {
   const auth = req.auth!;
   const scope = getAccessibleClientsScope(auth);
@@ -2395,9 +3052,9 @@ officeRouter.get('/obligations/export.ics', requireAuth, (req: AuthedRequest, re
   const competenceFilter = /^\d{4}-\d{2}$/.test(rawComp) ? rawComp : '';
   const rows = db
     .prepare(
-      `SELECT o.id, o.client_id, o.due_date, o.competence, o.status,
+      `SELECT o.id, o.client_id, o.due_date, o.competence, o.status, o.published_to_client_at,
               COALESCE(NULLIF(c.trade_name, ''), c.legal_name) as client_name,
-              t.code, t.name, t.scope, t.jurisdiction, t.department_id
+              t.code, t.name, t.scope, t.jurisdiction, t.department_id, t.delivery_mode
        FROM client_obligations o
        JOIN clients c ON c.id = o.client_id
        JOIN obligation_templates t ON t.id = o.template_id
@@ -2407,17 +3064,20 @@ officeRouter.get('/obligations/export.ics', requireAuth, (req: AuthedRequest, re
     .all() as Record<string, unknown>[];
 
   const filtered = rows
-    .filter((r) =>
-      (!competenceFilter || String(r.competence) === competenceFilter) &&
-      canAccessObligation(
-        auth,
-        {
-          client_id: String(r.client_id || ''),
-          department_id: r.department_id ? String(r.department_id) : null,
-        },
-        scope,
-      ),
-    )
+    .filter((r) => {
+      if (auth.role === 'client_user' && !isObligationVisibleToClient(r)) return false;
+      return (
+        (!competenceFilter || String(r.competence) === competenceFilter) &&
+        canAccessObligation(
+          auth,
+          {
+            client_id: String(r.client_id || ''),
+            department_id: r.department_id ? String(r.department_id) : null,
+          },
+          scope,
+        )
+      );
+    })
     .map((r) => ({
       id: String(r.id),
       code: String(r.code),
@@ -2465,9 +3125,9 @@ function handlePublicCalendarFeed(req: any, res: any) {
 
   const allRows = db
     .prepare(
-      `SELECT o.id, o.client_id, o.due_date, o.competence, o.status,
+      `SELECT o.id, o.client_id, o.due_date, o.competence, o.status, o.published_to_client_at,
               COALESCE(NULLIF(c.trade_name, ''), c.legal_name) as client_name,
-              t.code, t.name, t.scope, t.department_id
+              t.code, t.name, t.scope, t.department_id, t.delivery_mode
        FROM client_obligations o
        JOIN clients c ON c.id = o.client_id
        JOIN obligation_templates t ON t.id = o.template_id
@@ -2481,16 +3141,17 @@ function handlePublicCalendarFeed(req: any, res: any) {
     const userCtx = getAuthContextByUserId(userMatch.id);
     if (userCtx && !hasUnrestrictedAccess(userCtx)) {
       const userScope = getAccessibleClientsScope(userCtx);
-      rows = allRows.filter((r) =>
-        canAccessObligation(
+      rows = allRows.filter((r) => {
+        if (userCtx.role === 'client_user' && !isObligationVisibleToClient(r)) return false;
+        return canAccessObligation(
           userCtx,
           {
             client_id: String(r.client_id || ''),
             department_id: r.department_id ? String(r.department_id) : null,
           },
           userScope,
-        ),
-      );
+        );
+      });
     }
   }
 
@@ -2761,6 +3422,10 @@ const FISCAL_TASK_QUERY = `
 
 officeRouter.get('/fiscal-tasks', requireAuth, (req: AuthedRequest, res) => {
   const auth = req.auth!;
+  if (auth.role === 'client_user') {
+    res.json({ data: [] });
+    return;
+  }
   const scope = getAccessibleClientsScope(auth);
 
   const rows = db
@@ -2966,6 +3631,11 @@ officeRouter.delete(
 
 officeRouter.get('/fiscal-tasks/export.ics', requireAuth, (req: AuthedRequest, res) => {
   const auth = req.auth!;
+  if (auth.role === 'client_user') {
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.send(buildTasksIcs([], 'ContaCRM'));
+    return;
+  }
   const scope = getAccessibleClientsScope(auth);
   const rows = (
     db
@@ -3011,6 +3681,11 @@ officeRouter.get('/fiscal-tasks/export.ics', requireAuth, (req: AuthedRequest, r
 
 officeRouter.get('/fiscal-tasks/export.csv', requireAuth, (req: AuthedRequest, res) => {
   const auth = req.auth!;
+  if (auth.role === 'client_user') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.send(buildTasksCsv([]));
+    return;
+  }
   const scope = getAccessibleClientsScope(auth);
   const rows = (
     db
@@ -4009,7 +4684,16 @@ officeRouter.get('/client-dashboard', requireAuth, (req: AuthedRequest, res) => 
   const obRows = db
     .prepare(`${OBLIGATION_QUERY} WHERE o.client_id = ? ORDER BY o.due_date ASC`)
     .all(clientId) as Record<string, unknown>[];
-  const obligations = obRows.map((r) => mapObligationRow(r, todayIso));
+  const visibleObRows = isClientUser
+    ? obRows.filter((r) => isObligationVisibleToClient(r))
+    : obRows;
+  const obligations = visibleObRows.map((r) => mapObligationRow(r, todayIso));
+  const publishedTaxes = obligations.filter(
+    (o) => o.delivery_mode === 'client_tax' && Boolean(o.published_to_client_at),
+  );
+  const deliveredDocuments = obligations.filter(
+    (o) => o.delivery_mode === 'client_doc' && Boolean(o.published_to_client_at),
+  );
 
   const docRows = db
     .prepare(
@@ -4209,6 +4893,8 @@ officeRouter.get('/client-dashboard', requireAuth, (req: AuthedRequest, res) => 
     assigned_team: assignedTeam,
     recent_requests: mappedRequests.slice(0, 6),
     upcoming_obligations: obligations,
+    published_taxes: publishedTaxes,
+    delivered_documents: deliveredDocuments,
     recent_documents: docRows.map((d) => {
       const rawCat = String(d.category || 'GERAL').toUpperCase();
       const category: DocumentCategory =

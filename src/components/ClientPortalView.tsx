@@ -15,8 +15,10 @@ import {
   List,
   Mail,
   Plus,
+  Receipt,
   Search,
   ShieldCheck,
+  Upload,
   Users,
   Video,
   X,
@@ -129,6 +131,36 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
   const recentDocuments = data.recent_documents || [];
   const upcomingMeetings = data.upcoming_meetings || [];
+  const publishedTaxes = data.published_taxes || [];
+  const deliveredDocuments = data.delivered_documents || [];
+  const [busyTaxId, setBusyTaxId] = useState<string | null>(null);
+
+  const formatBrl = (cents: number | null | undefined) => {
+    if (cents === null || cents === undefined) return null;
+    return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  };
+
+  const handleToggleTaxPaid = async (obId: string, paid: boolean, receiptFile?: File) => {
+    setBusyTaxId(obId);
+    try {
+      const fd = new FormData();
+      fd.append('paid', paid ? 'true' : 'false');
+      if (receiptFile) fd.append('file', receiptFile);
+      await api.confirmObligationPayment(obId, fd);
+      onToast?.(
+        receiptFile
+          ? 'Comprovante enviado e guia marcada como paga!'
+          : paid
+            ? 'Guia marcada como paga.'
+            : 'Marcação de pagamento removida.',
+      );
+      await onRefresh();
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Não foi possível atualizar o pagamento.');
+    } finally {
+      setBusyTaxId(null);
+    }
+  };
 
   const handleCopyEmail = async (email: string) => {
     try {
@@ -365,7 +397,7 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Obrigações do Mês
+              Guias & Vencimentos
             </span>
             <Calendar className="w-4 h-4 text-amber-500" />
           </div>
@@ -610,6 +642,157 @@ export const ClientPortalView: React.FC<ClientPortalViewProps> = ({
 
         {/* Right Compact Column */}
         <aside className="space-y-5">
+          {/* Published Tax Guides (Vencimentos de Impostos & Guias) */}
+          <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-emerald-500" />
+                Impostos & Guias
+              </h2>
+              <span className="text-[11px] font-mono text-slate-500">
+                {publishedTaxes.length} guia(s)
+              </span>
+            </div>
+
+            {publishedTaxes.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Nenhuma guia de imposto publicada pelo escritório no momento.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {publishedTaxes.slice(0, 5).map((tax) => {
+                  const isPaid = Boolean(tax.client_paid_at);
+                  const isBusy = busyTaxId === tax.id;
+                  const amountLabel = formatBrl(tax.tax_amount_cents);
+                  return (
+                    <div
+                      key={tax.id}
+                      className={`p-3 rounded-xl border space-y-2 ${
+                        isPaid
+                          ? 'bg-emerald-500/5 border-emerald-500/30'
+                          : 'bg-slate-50/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
+                              {tax.code}
+                            </span>
+                            <span className="text-[11px] text-slate-500">• {tax.competence}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Vence em <strong className="font-mono">{tax.due_date.split('-').reverse().join('/')}</strong>
+                            {amountLabel ? ` • ${amountLabel}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            isPaid
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {isPaid ? 'Pago' : 'A pagar'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {tax.document_id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void api.downloadDocument(
+                                tax.document_id!,
+                                tax.document_name || `${tax.code}_${tax.competence}.pdf`,
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Download className="w-3 h-3 text-emerald-400" />
+                            Baixar PDF
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleTaxPaid(tax.id, !isPaid)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                            isPaid
+                              ? 'border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          {isPaid ? 'Desmarcar' : 'Marcar Pago'}
+                        </button>
+                        <label className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer">
+                          <Upload className="w-3 h-3 text-amber-500" />
+                          <span>{tax.payment_receipt_name ? 'Trocar Comprov.' : 'Comprovante'}</span>
+                          <input
+                            type="file"
+                            className="hidden"
+                            disabled={isBusy}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleToggleTaxPaid(tax.id, true, f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Delivered Documents & Reports (Holerites, Folha de Ponto, Balancetes) */}
+          {deliveredDocuments.length > 0 && (
+            <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-sky-500" />
+                  Documentos Entregues
+                </h2>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {deliveredDocuments.length}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {deliveredDocuments.slice(0, 5).map((docOb) => (
+                  <div
+                    key={docOb.id}
+                    className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        {docOb.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">Comp. {docOb.competence}</div>
+                    </div>
+                    {docOb.document_id && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void api.downloadDocument(
+                            docOb.document_id!,
+                            docOb.document_name || `${docOb.code}_${docOb.competence}.pdf`,
+                          )
+                        }
+                        className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 cursor-pointer shrink-0"
+                        title="Baixar documento"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Upcoming Meetings */}
           {upcomingMeetings.length > 0 && (
             <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">

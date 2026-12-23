@@ -282,7 +282,7 @@ export default function App() {
         } else if (key === 'o') {
           e.preventDefault();
           setView('docs');
-        } else if (key === 'a') {
+        } else if (key === 'a' && !isClientRole) {
           e.preventDefault();
           setFocusMode(false);
           setView('cal');
@@ -557,28 +557,51 @@ export default function App() {
 
   const isClient = currentUser.role === 'client_user';
 
-  const navItems = isClient
+  const navGroups: Array<{
+    title?: string;
+    items: Array<{ id: string; label: string; icon: React.ReactNode; badge?: number }>;
+  }> = isClient
     ? [
-        { id: 'dash', label: 'Início do Portal', icon: <ClientPortalDuotoneIcon className="w-4 h-4" /> },
-        { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
-        { id: 'reqs', label: 'Minhas Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
-        { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
-        { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
+        {
+          items: [
+            { id: 'dash', label: 'Início do Portal', icon: <ClientPortalDuotoneIcon className="w-4 h-4" /> },
+            { id: 'reqs', label: 'Minhas Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
+            { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
+            { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
+          ],
+        },
       ]
     : [
-        { id: 'dash', label: 'Painel Operacional', icon: <SlaRadarDuotoneIcon className="w-4 h-4" /> },
-        { id: 'clients', label: 'Carteira de Clientes', icon: <CorporateCnpjDuotoneIcon className="w-4 h-4" /> },
-        { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
-        { id: 'reqs', label: 'Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
-        { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
-        { id: 'native-hub', label: 'Comunicação e Agenda', icon: <Server className="w-4 h-4" /> },
-        { id: 'forms', label: 'Formulários de Coleta', icon: <ClipboardList className="w-4 h-4" /> },
-        { id: 'types', label: 'Tipos de Serviço', icon: <Layers className="w-4 h-4" /> },
-        { id: 'deps', label: 'Departamentos', icon: <Building2 className="w-4 h-4" /> },
-        { id: 'emps', label: 'Equipe e CRC', icon: <UserCog className="w-4 h-4" /> },
-        { id: 'aud', label: 'Histórico e Auditoria', icon: <AuditComplianceDuotoneIcon className="w-4 h-4" /> },
-        { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
+        {
+          title: 'Operação Diária',
+          items: [
+            { id: 'dash', label: 'Painel Operacional', icon: <SlaRadarDuotoneIcon className="w-4 h-4" /> },
+            { id: 'clients', label: 'Carteira de Clientes', icon: <CorporateCnpjDuotoneIcon className="w-4 h-4" /> },
+            { id: 'reqs', label: 'Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
+            { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
+            { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
+          ],
+        },
+        {
+          title: 'Comunicação',
+          items: [
+            { id: 'native-hub', label: 'Comunicação e Agenda', icon: <Server className="w-4 h-4" /> },
+            { id: 'forms', label: 'Formulários de Coleta', icon: <ClipboardList className="w-4 h-4" /> },
+            { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
+          ],
+        },
+        {
+          title: 'Gestão & Configurações',
+          items: [
+            { id: 'types', label: 'Tipos de Serviço', icon: <Layers className="w-4 h-4" /> },
+            { id: 'deps', label: 'Departamentos', icon: <Building2 className="w-4 h-4" /> },
+            { id: 'emps', label: 'Equipe e CRC', icon: <UserCog className="w-4 h-4" /> },
+            { id: 'aud', label: 'Histórico e Auditoria', icon: <AuditComplianceDuotoneIcon className="w-4 h-4" /> },
+          ],
+        },
       ];
+
+  const navItems = navGroups.flatMap((g) => g.items);
 
   const sidebarContent = (
     <div className="flex flex-col justify-between h-full">
@@ -622,32 +645,41 @@ export default function App() {
         )}
 
         {/* Navigation */}
-        <nav className="space-y-1 px-1">
-          {navItems.map((item) => {
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#D97706] text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.badge && item.badge > 0 ? (
-                  <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-bold">
-                    {item.badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+        <nav className="space-y-3 px-1">
+          {navGroups.map((group, gIdx) => (
+            <div key={group.title || `group-${gIdx}`} className="space-y-1">
+              {group.title && (
+                <div className="px-2.5 pt-1 pb-0.5 text-[10px] uppercase tracking-wider font-semibold text-slate-500">
+                  {group.title}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const active = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#D97706] text-white shadow-sm'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge && item.badge > 0 ? (
+                      <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-bold">
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 
@@ -800,15 +832,6 @@ export default function App() {
                   <span>Modo Foco</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => setSecurityModalOpen(true)}
-                className="px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden xl:inline">Verificação em 2 Etapas</span>
-              </button>
 
               <button
                 type="button"
@@ -965,11 +988,26 @@ export default function App() {
             />
           )}
 
-          {view === 'cal' && (
+          {view === 'cal' && !isClient && (
             <FiscalCalendarView
               currentUser={currentUser}
+              clients={clients}
+              departments={departments}
               departmentFilter={activeDepartmentFilter}
               onChangeDepartmentFilter={setActiveDepartmentFilter}
+              onToast={showToast}
+            />
+          )}
+
+          {view === 'cal' && isClient && (
+            <DashboardView
+              user={currentUser}
+              requestTypes={requestTypes}
+              departmentFilter={activeDepartmentFilter}
+              onChangeDepartmentFilter={setActiveDepartmentFilter}
+              onNavigate={handleNavigate}
+              onSelectRequest={(reqId) => handleNavigate('reqs', reqId)}
+              onToast={showToast}
             />
           )}
 

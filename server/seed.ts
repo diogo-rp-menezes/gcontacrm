@@ -1209,8 +1209,12 @@ function populateDemoDataset(): void {
 
     // Obligation Templates
     const insTpl = db.prepare(
-      `INSERT INTO obligation_templates (id, code, name, scope, jurisdiction, department_id, due_rule_json, regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before, active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      `INSERT INTO obligation_templates (
+         id, code, name, scope, jurisdiction, department_id, due_rule_json, regimes_json,
+         reminder_days_before, reminder_channels_json, auto_task_days_before,
+         delivery_mode, competence_offset, target_scope, target_client_ids_json, vault_folder_name, client_reminder_days_before,
+         active, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     );
     insTpl.run(
       newId(),
@@ -1224,6 +1228,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'client_tax',
+      -1,
+      'by_regime',
+      '[]',
+      'Fiscal / Guias DAS',
+      3,
       iso,
     );
     insTpl.run(
@@ -1238,6 +1248,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1252,6 +1268,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1266,6 +1288,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1280,6 +1308,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
 
@@ -1663,6 +1697,24 @@ function populateDemoDataset(): void {
   syncObligationsForClients(curYear, curMonth);
   const nextMonthDate = new Date(curYear, curMonth, 1);
   syncObligationsForClients(nextMonthDate.getFullYear(), nextMonthDate.getMonth() + 1);
+
+  // Publish one sample DAS guide for Padaria Pão Quente so the Client Portal shows a realistic tax guide
+  db.prepare(
+    `UPDATE client_obligations
+     SET status = 'done', done_at = ?, done_by = 'Marina Souza',
+         document_id = (SELECT id FROM documents WHERE client_id = ? AND name = 'DAS_11-2026.pdf' LIMIT 1),
+         published_to_client_at = ?, tax_amount_cents = 148050,
+         completion_note = 'Guia DAS conferida e disponível para pagamento.'
+     WHERE client_id = ?
+       AND template_id = (SELECT id FROM obligation_templates WHERE code = 'DAS' LIMIT 1)
+       AND id = (
+         SELECT o2.id FROM client_obligations o2
+         JOIN obligation_templates t2 ON t2.id = o2.template_id
+         WHERE o2.client_id = ? AND t2.code = 'DAS'
+         ORDER BY o2.due_date ASC LIMIT 1
+       )`,
+  ).run(iso, c1, iso, c1, c1);
+
   runFiscalAutomations('system', 'Automação Fiscal');
 }
 

@@ -1286,6 +1286,24 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
 
+  createSingleObligation: (formData: FormData) =>
+    rawRequest<{ data: Obligation[]; created_count: number }>('/obligations/single', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  executeObligation: (id: string, formData: FormData) =>
+    rawRequest<Obligation>(`/obligations/${id}/execute`, {
+      method: 'POST',
+      body: formData,
+    }),
+
+  confirmObligationPayment: (id: string, formData: FormData) =>
+    rawRequest<Obligation>(`/obligations/${id}/client-payment`, {
+      method: 'POST',
+      body: formData,
+    }),
+
   bulkUpdateObligations: (payload: BulkObligationsPayload) =>
     rawRequest<BulkObligationsResult>('/obligations/bulk', {
       method: 'POST',
