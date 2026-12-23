@@ -49,6 +49,7 @@ interface OfficeAuthSettings {
 
 function getOfficeAuthSettings(): OfficeAuthSettings {
   const isProd = process.env.NODE_ENV === 'production';
+  const allowDemo = !isProd || process.env.DEMO_AUTO_SEED === 'true';
   const row = db
     .prepare(`SELECT office_name, demo_mode, demo_totp_code FROM office_config WHERE id = 'default'`)
     .get() as
@@ -64,8 +65,8 @@ function getOfficeAuthSettings(): OfficeAuthSettings {
   }
   return {
     office_name: row.office_name || 'ContaCRM Escritório Contábil',
-    demo_mode: isProd ? false : Boolean(row.demo_mode),
-    demo_totp_code: isProd ? null : row.demo_totp_code?.trim() || null,
+    demo_mode: allowDemo ? Boolean(row.demo_mode) : false,
+    demo_totp_code: allowDemo ? row.demo_totp_code?.trim() || null : null,
   };
 }
 
