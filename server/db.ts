@@ -697,6 +697,7 @@ export function initSchema(): void {
   ensureColumn('obligation_templates', 'target_client_ids_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('obligation_templates', 'vault_folder_name', 'TEXT');
   ensureColumn('obligation_templates', 'client_reminder_days_before', 'INTEGER NOT NULL DEFAULT 3');
+  ensureColumn('document_models', 'field_rules_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('client_obligations', 'document_id', 'TEXT');
   ensureColumn('client_obligations', 'published_to_client_at', 'TEXT');
   ensureColumn('client_obligations', 'tax_amount_cents', 'INTEGER');

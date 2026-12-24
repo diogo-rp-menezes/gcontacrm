@@ -1327,9 +1327,12 @@ export const api = {
       method: 'DELETE',
     }),
 
-  testExtractDocumentModel: (file: File) => {
+  testExtractDocumentModel: (file: File, draftModel?: Record<string, any>) => {
     const fd = new FormData();
     fd.append('file', file);
+    if (draftModel) {
+      fd.append('draft_model_json', JSON.stringify(draftModel));
+    }
     return rawRequest<DocumentExtractTestResult>('/document-models/test-extract', {
       method: 'POST',
       body: fd,

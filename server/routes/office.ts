@@ -5011,11 +5011,18 @@ function normalizeDocModelKind(raw: unknown): DocumentModelKind {
 
 function mapDocumentModelRow(r: Record<string, unknown>): DocumentModel {
   let keywords: string[] = [];
+  let fieldRules: NonNullable<DocumentModel['field_rules']> = [];
   try {
     const parsed = JSON.parse(String(r.identifier_keywords_json || '[]'));
     if (Array.isArray(parsed)) keywords = parsed.map(String).filter(Boolean);
   } catch {
     keywords = [];
+  }
+  try {
+    const parsedRules = JSON.parse(String(r.field_rules_json || '[]'));
+    if (Array.isArray(parsedRules)) fieldRules = parsedRules;
+  } catch {
+    fieldRules = [];
   }
   return {
     id: String(r.id),
@@ -5029,6 +5036,7 @@ function mapDocumentModelRow(r: Record<string, unknown>): DocumentModel {
     linked_template_name: r.linked_template_name ? String(r.linked_template_name) : null,
     vault_folder_name: r.vault_folder_name ? String(r.vault_folder_name) : null,
     identifier_keywords: keywords,
+    field_rules: fieldRules,
     cnpj_regex: r.cnpj_regex ? String(r.cnpj_regex) : null,
     competence_regex: r.competence_regex ? String(r.competence_regex) : null,
     due_date_regex: r.due_date_regex ? String(r.due_date_regex) : null,
@@ -5182,6 +5190,7 @@ officeRouter.post(
       : typeof rawKeywords === 'string'
         ? rawKeywords.split(',').map((s) => s.trim()).filter(Boolean)
         : [code];
+    const fieldRules = Array.isArray(req.body?.field_rules) ? req.body.field_rules : [];
     const cnpjRegex = req.body?.cnpj_regex ? String(req.body.cnpj_regex).trim() || null : null;
     const competenceRegex = req.body?.competence_regex
       ? String(req.body.competence_regex).trim() || null
@@ -5206,9 +5215,9 @@ officeRouter.post(
     db.prepare(
       `INSERT INTO document_models (
          id, code, name, doc_kind, department_id, linked_template_id, vault_folder_name,
-         identifier_keywords_json, cnpj_regex, competence_regex, due_date_regex, amount_regex,
+         identifier_keywords_json, field_rules_json, cnpj_regex, competence_regex, due_date_regex, amount_regex,
          auto_publish_on_high_confidence, active, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     ).run(
       id,
       code,
@@ -5218,6 +5227,7 @@ officeRouter.post(
       linkedTemplateId,
       vaultFolderName,
       JSON.stringify(keywords),
+      JSON.stringify(fieldRules),
       cnpjRegex,
       competenceRegex,
       dueDateRegex,
@@ -5287,6 +5297,12 @@ officeRouter.put(
           ? rawKeywords.map(String).map((s) => s.trim()).filter(Boolean)
           : String(rawKeywords).split(',').map((s) => s.trim()).filter(Boolean)
         : cur.identifier_keywords;
+    const fieldRules =
+      req.body?.field_rules !== undefined
+        ? Array.isArray(req.body.field_rules)
+          ? req.body.field_rules
+          : []
+        : cur.field_rules || [];
     const cnpjRegex = req.body?.cnpj_regex !== undefined ? String(req.body.cnpj_regex || '').trim() || null : cur.cnpj_regex;
     const competenceRegex =
       req.body?.competence_regex !== undefined ? String(req.body.competence_regex || '').trim() || null : cur.competence_regex;
@@ -5308,7 +5324,7 @@ officeRouter.put(
     db.prepare(
       `UPDATE document_models
        SET code = ?, name = ?, doc_kind = ?, department_id = ?, linked_template_id = ?,
-           vault_folder_name = ?, identifier_keywords_json = ?, cnpj_regex = ?,
+           vault_folder_name = ?, identifier_keywords_json = ?, field_rules_json = ?, cnpj_regex = ?,
            competence_regex = ?, due_date_regex = ?, amount_regex = ?,
            auto_publish_on_high_confidence = ?, active = ?, updated_at = ?
        WHERE id = ?`,
@@ -5320,6 +5336,7 @@ officeRouter.put(
       linkedTemplateId,
       vaultFolderName,
       JSON.stringify(keywords),
+      JSON.stringify(fieldRules),
       cnpjRegex,
       competenceRegex,
       dueDateRegex,
@@ -5389,10 +5406,40 @@ officeRouter.post(
     const sha256 = computeSha256Hex(buf);
     const extractedText = extractDocumentText(buf, file.originalname, file.mimetype);
     const { models, clients, obligations } = loadMatcherContext(auth);
+
+    let testModels = models;
+    if (typeof req.body?.draft_model_json === 'string' && req.body.draft_model_json.trim()) {
+      try {
+        const draft = JSON.parse(req.body.draft_model_json);
+        if (draft && typeof draft === 'object') {
+          const draftModel: DocumentModel = {
+            id: String(draft.id || 'draft-model'),
+            code: String(draft.code || 'DRAFT').toUpperCase(),
+            name: String(draft.name || 'Rascunho'),
+            doc_kind: normalizeDocModelKind(draft.doc_kind),
+            department_id: draft.department_id ? String(draft.department_id) : null,
+            linked_template_id: draft.linked_template_id ? String(draft.linked_template_id) : null,
+            vault_folder_name: draft.vault_folder_name ? String(draft.vault_folder_name) : null,
+            identifier_keywords: Array.isArray(draft.identifier_keywords)
+              ? draft.identifier_keywords.map(String)
+              : [],
+            field_rules: Array.isArray(draft.field_rules) ? draft.field_rules : [],
+            auto_publish_on_high_confidence: false,
+            active: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          testModels = [draftModel];
+        }
+      } catch {
+        // Fallback to saved models
+      }
+    }
+
     const match = matchDocumentToObligation({
       filename: file.originalname,
       extractedText,
-      models,
+      models: testModels,
       clients,
       obligations,
     });
@@ -5403,7 +5450,7 @@ officeRouter.post(
     res.json({
       filename: file.originalname,
       file_sha256: sha256,
-      extracted_text_preview: extractedText.slice(0, 500),
+      extracted_text_preview: extractedText.slice(0, 4000),
       ...match,
       matched_client_name: matchedClient ? matchedClient.trade_name || matchedClient.legal_name : null,
     });

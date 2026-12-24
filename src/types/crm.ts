@@ -12,6 +12,35 @@ export type ObligationFrequency = 'monthly' | 'quarterly' | 'yearly' | 'once';
 export type ObligationDeliveryMode = 'internal' | 'client_tax' | 'client_doc';
 export type ObligationTargetScope = 'by_regime' | 'selected_clients';
 export type DocumentModelKind = 'tax_guide' | 'payroll_doc' | 'accounting_report' | 'other';
+export type DocumentFieldRole =
+  | 'model_identifier'
+  | 'cnpj_cpf'
+  | 'competence'
+  | 'due_date'
+  | 'amount'
+  | 'other';
+export type DocumentFieldDataType = 'text' | 'date' | 'cnpj_cpf' | 'currency';
+export type DocumentFieldMask =
+  | 'text_contains'
+  | 'MM/AAAA'
+  | 'MMMM/AAAA'
+  | 'MMMM de AAAA'
+  | 'DD/MM/AAAA'
+  | 'AAAA-MM'
+  | 'MMAAAA'
+  | 'CNPJ_14'
+  | 'CNPJ_ROOT_8'
+  | 'CPF_11'
+  | 'BRL_CURRENCY';
+
+export interface DocumentFieldRule {
+  id: string;
+  role: DocumentFieldRole;
+  data_type: DocumentFieldDataType;
+  anchor: string;
+  mask?: DocumentFieldMask;
+  required?: boolean;
+}
 export type SmartInboxStatus = 'pending_review' | 'approved' | 'rejected' | 'duplicate';
 export type EmployeeStartView = 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
 export type FiscalDefaultView = 'auto' | 'calendar' | 'matrix' | 'list';
@@ -1844,6 +1873,7 @@ export interface DocumentModel {
   linked_template_name?: string | null;
   vault_folder_name: string | null;
   identifier_keywords: string[];
+  field_rules?: DocumentFieldRule[];
   cnpj_regex?: string | null;
   competence_regex?: string | null;
   due_date_regex?: string | null;

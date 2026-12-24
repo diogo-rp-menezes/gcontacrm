@@ -1715,15 +1715,15 @@ function populateDemoDataset(): void {
        )`,
   ).run(iso, c1, iso, c1, c1);
 
-  // Seed starter Document Models (tax guides + DP/accounting documents)
+  // Seed starter Document Models (tax guides + DP/accounting documents with item-by-item field rules)
   const dasTplRow = db
     .prepare(`SELECT id FROM obligation_templates WHERE code = 'DAS' LIMIT 1`)
     .get() as { id: string } | undefined;
   const insModel = db.prepare(
     `INSERT OR IGNORE INTO document_models (
        id, code, name, doc_kind, department_id, linked_template_id, vault_folder_name,
-       identifier_keywords_json, auto_publish_on_high_confidence, active, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+       identifier_keywords_json, field_rules_json, auto_publish_on_high_confidence, active, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
   );
   insModel.run(
     newId(),
@@ -1734,6 +1734,13 @@ function populateDemoDataset(): void {
     dasTplRow?.id || null,
     'Fiscal / Guias DAS',
     JSON.stringify(['DAS', 'SIMPLES NACIONAL', 'DOCUMENTO DE ARRECADACAO']),
+    JSON.stringify([
+      { id: 'r1', role: 'model_identifier', data_type: 'text', anchor: 'Documento de Arrecadação do Simples Nacional', mask: 'text_contains' },
+      { id: 'r2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ', mask: 'CNPJ_14' },
+      { id: 'r3', role: 'competence', data_type: 'date', anchor: 'Período de Apuração', mask: 'MMMM/AAAA' },
+      { id: 'r4', role: 'due_date', data_type: 'date', anchor: 'Pagar este documento até', mask: 'DD/MM/AAAA' },
+      { id: 'r5', role: 'amount', data_type: 'currency', anchor: 'Valor Total do Documento', mask: 'BRL_CURRENCY' },
+    ]),
     iso,
     iso,
   );
@@ -1746,6 +1753,13 @@ function populateDemoDataset(): void {
     null,
     'DP / Guias FGTS',
     JSON.stringify(['GFD', 'FGTS DIGITAL', 'GUIA DO FGTS']),
+    JSON.stringify([
+      { id: 'g1', role: 'model_identifier', data_type: 'text', anchor: 'GFD - Guia do FGTS Digital', mask: 'text_contains' },
+      { id: 'g2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CPF/CNPJ do Empregador', mask: 'CNPJ_ROOT_8' },
+      { id: 'g3', role: 'competence', data_type: 'date', anchor: 'Competência', mask: 'MM/AAAA' },
+      { id: 'g4', role: 'due_date', data_type: 'date', anchor: 'Pagar este documento até', mask: 'DD/MM/AAAA' },
+      { id: 'g5', role: 'amount', data_type: 'currency', anchor: 'Valor a recolher', mask: 'BRL_CURRENCY' },
+    ]),
     iso,
     iso,
   );
@@ -1757,7 +1771,12 @@ function populateDemoDataset(): void {
     d3,
     null,
     'DP / Holerites',
-    JSON.stringify(['HOLERITE', 'CONTRACHEQUE', 'RECIBO DE PAGAMENTO', 'FOLHA DE PAGAMENTO']),
+    JSON.stringify(['HOLERITE', 'CONTRACHEQUE', 'RECIBO DE PAGAMENTO', 'FOLHA MENSAL']),
+    JSON.stringify([
+      { id: 'h1', role: 'model_identifier', data_type: 'text', anchor: 'Declaro ter recebido a importância líquida discriminada neste recibo', mask: 'text_contains' },
+      { id: 'h2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ:', mask: 'CNPJ_14' },
+      { id: 'h3', role: 'competence', data_type: 'date', anchor: 'Folha Mensal', mask: 'MMMM de AAAA' },
+    ]),
     iso,
     iso,
   );
@@ -1770,6 +1789,11 @@ function populateDemoDataset(): void {
     null,
     'DP / Folha de Ponto',
     JSON.stringify(['FOLHA DE PONTO', 'ESPELHO DE PONTO', 'CARTAO DE PONTO', 'PONTO']),
+    JSON.stringify([
+      { id: 'p1', role: 'model_identifier', data_type: 'text', anchor: 'FOLHA DE PONTO', mask: 'text_contains' },
+      { id: 'p2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ', mask: 'CNPJ_14' },
+      { id: 'p3', role: 'competence', data_type: 'date', anchor: 'Competência', mask: 'MM/AAAA' },
+    ]),
     iso,
     iso,
   );
