@@ -15,11 +15,12 @@ import {
   LayoutDashboard,
   LogOut,
   Maximize2,
+  Mail,
   Menu,
   Minimize2,
   Moon,
   Search,
-  Server,
+  Settings,
   Settings2,
   ShieldCheck,
   Sun,
@@ -108,6 +109,9 @@ const NativeFormsView = lazy(() =>
 const NativeHubView = lazy(() =>
   import('./components/NativeHubView').then((m) => ({ default: m.NativeHubView })),
 );
+const OfficeSettingsView = lazy(() =>
+  import('./components/OfficeSettingsView').then((m) => ({ default: m.OfficeSettingsView })),
+);
 const AuditLogsView = lazy(() =>
   import('./components/AuditLogsView').then((m) => ({ default: m.AuditLogsView })),
 );
@@ -132,7 +136,8 @@ const VIEW_LABELS: Record<string, string> = {
   cal: 'Agenda Fiscal',
   inbox: 'Caixa de Entrada Inteligente',
   'fiscal-rules': 'Regras Fiscais & Modelos',
-  'native-hub': 'Comunicação e Agenda',
+  'native-hub': 'Comunicados',
+  settings: 'Configurações do Escritório',
   forms: 'Formulários de Coleta',
   types: 'Tipos de Serviço e Prazos',
   deps: 'Departamentos',
@@ -608,7 +613,7 @@ export default function App() {
         {
           title: 'Comunicação',
           items: [
-            { id: 'native-hub', label: 'Comunicação e Agenda', icon: <Server className="w-4 h-4" /> },
+            { id: 'native-hub', label: 'Comunicados', icon: <Mail className="w-4 h-4" /> },
             { id: 'forms', label: 'Formulários de Coleta', icon: <ClipboardList className="w-4 h-4" /> },
           ],
         },
@@ -620,6 +625,9 @@ export default function App() {
             { id: 'deps', label: 'Departamentos', icon: <Building2 className="w-4 h-4" /> },
             { id: 'emps', label: 'Equipe e CRC', icon: <UserCog className="w-4 h-4" /> },
             { id: 'aud', label: 'Histórico e Auditoria', icon: <AuditComplianceDuotoneIcon className="w-4 h-4" /> },
+            ...(currentUser.role === 'admin' || currentUser.is_manager
+              ? [{ id: 'settings', label: 'Configurações do Escritório', icon: <Settings className="w-4 h-4" /> }]
+              : []),
           ],
         },
       ];
@@ -1049,9 +1057,20 @@ export default function App() {
 
           {view === 'native-hub' && !isClient && (
             <NativeHubView
+              currentUser={currentUser}
+              clients={clients}
+              onNavigate={handleNavigate}
+              onToast={showToast}
+            />
+          )}
+
+          {view === 'settings' && !isClient && (currentUser.role === 'admin' || currentUser.is_manager) && (
+            <OfficeSettingsView
+              currentUser={currentUser}
               clients={clients}
               themePreference={themePreference}
               onChangeThemePreference={handleChangeThemePreference}
+              onNavigate={handleNavigate}
               onToast={showToast}
               onDataReset={async () => {
                 await Promise.all([loadDemoCatalog(), loadReferenceData()]);

@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   FolderOpen,
   Inbox,
+  Mail,
+  MessageCircle,
   RefreshCw,
   Send,
   Sparkles,
@@ -33,6 +35,8 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [notifyEmail, setNotifyEmail] = useState(false);
+  const [notifyWhatsapp, setNotifyWhatsapp] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const counts = useMemo(() => {
@@ -96,10 +100,15 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
   const handleApproveOne = async (item: SmartInboxItem) => {
     setBusyId(item.id);
     try {
-      await api.approveSmartInboxItem(item.id);
+      await api.approveSmartInboxItem(item.id, {
+        notify_email: notifyEmail,
+        notify_whatsapp: notifyWhatsapp,
+      });
+      const channels = [notifyEmail && 'E-mail', notifyWhatsapp && 'WhatsApp'].filter(Boolean);
+      const extra = channels.length > 0 ? ` + disparado via ${channels.join(' e ')}` : '';
       onNotify(
         'success',
-        `${item.original_filename} aprovado, arquivado no Cofre e publicado para ${item.matched_client_name || 'o cliente'}!`,
+        `${item.original_filename} aprovado, arquivado no Cofre e publicado para ${item.matched_client_name || 'o cliente'}${extra}!`,
       );
       setSelectedIds((prev) => {
         const next = new Set(prev);
@@ -118,10 +127,17 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
     if (approvableSelectedIds.length === 0) return;
     setBatchBusy(true);
     try {
-      const res = await api.approveSmartInboxBatch(approvableSelectedIds);
+      const res = await api.approveSmartInboxBatch(approvableSelectedIds, {
+        notify_email: notifyEmail,
+        notify_whatsapp: notifyWhatsapp,
+      });
+      const channelNotes: string[] = [];
+      if (res.email_dispatched) channelNotes.push(`${res.email_dispatched} e-mail(s)`);
+      if (res.whatsapp_dispatched) channelNotes.push(`${res.whatsapp_dispatched} WhatsApp`);
+      const extra = channelNotes.length > 0 ? ` · ${channelNotes.join(' e ')} disparado(s)` : '';
       onNotify(
         'success',
-        `Lote concluído: ${res.approved_count} documento(s) aprovado(s) e enviado(s) aos clientes${res.skipped_count ? ` (${res.skipped_count} ignorado(s))` : ''}!`,
+        `Lote concluído: ${res.approved_count} documento(s) aprovado(s) e enviado(s) aos clientes${extra}${res.skipped_count ? ` (${res.skipped_count} ignorado(s))` : ''}!`,
       );
       setSelectedIds(new Set());
       await onRefresh();
@@ -230,7 +246,30 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+            <span className="text-slate-400">Ao aprovar, enviar anexo via:</span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyEmail}
+                onChange={(e) => setNotifyEmail(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-emerald-600 cursor-pointer"
+              />
+              <Mail className="w-3.5 h-3.5 text-sky-500" />
+              <span>E-mail</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyWhatsapp}
+                onChange={(e) => setNotifyWhatsapp(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-emerald-600 cursor-pointer"
+              />
+              <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
+              <span>WhatsApp</span>
+            </label>
+          </div>
           {counts.pending > 0 && statusFilter === 'pending' && (
             <button
               type="button"

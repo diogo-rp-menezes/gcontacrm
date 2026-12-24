@@ -390,6 +390,124 @@ export async function verifySmtpConnection(): Promise<{
   }
 }
 
+export function sanitizeSmtpPassword(rawPass: string, host?: string): string {
+  const hostLower = String(host || '').toLowerCase();
+  if (hostLower.includes('gmail.com') || hostLower.includes('googlemail.com')) {
+    // Google App Passwords are displayed as "xxxx xxxx xxxx xxxx" — strip all spaces automatically
+    return String(rawPass || '').replace(/\s+/g, '');
+  }
+  return String(rawPass || '');
+}
+
+export function formatFriendlySmtpError(err: unknown, host: string): string {
+  const raw = err instanceof Error ? err.message : String(err || 'Erro desconhecido no SMTP');
+  const lower = raw.toLowerCase();
+  const isGmail = host.toLowerCase().includes('gmail.com') || host.toLowerCase().includes('googlemail.com');
+  if (
+    isGmail &&
+    (lower.includes('535') ||
+      lower.includes('invalid login') ||
+      lower.includes('username and password not accepted') ||
+      lower.includes('application-specific password'))
+  ) {
+    return 'Gmail recusou a autenticação: use uma "Senha de App" de 16 letras gerada em Conta Google → Segurança → Verificação em 2 etapas → Senhas de app (não a senha normal do Gmail).';
+  }
+  if (lower.includes('econnrefused') || lower.includes('etimedout') || lower.includes('enotfound')) {
+    return `Não foi possível alcançar o servidor ${host}. Verifique o endereço do servidor, a porta (587 ou 465) e se há firewall bloqueando.`;
+  }
+  return raw;
+}
+
+export async function testSmtpDelivery(params: {
+  toEmail: string;
+  overrideConfig?: {
+    host?: string;
+    port?: number;
+    secure?: boolean;
+    user?: string;
+    pass?: string;
+    from?: string;
+  };
+}): Promise<{
+  ok: boolean;
+  host: string;
+  port: number;
+  message_id?: string | null;
+  detail: string;
+}> {
+  const saved = resolveSmtpConfig();
+  const host = String(params.overrideConfig?.host ?? saved.host).trim();
+  const port = resolveSmtpPort(params.overrideConfig?.port ?? saved.port);
+  const secure =
+    params.overrideConfig?.secure !== undefined
+      ? Boolean(params.overrideConfig.secure) || port === 465
+      : saved.secure || port === 465;
+  const user = String(params.overrideConfig?.user ?? saved.user).trim();
+  const rawPass =
+    params.overrideConfig?.pass && String(params.overrideConfig.pass).trim() !== ''
+      ? String(params.overrideConfig.pass)
+      : saved.pass;
+  const pass = sanitizeSmtpPassword(rawPass, host);
+  const from =
+    String(params.overrideConfig?.from ?? saved.from).trim() ||
+    (user.includes('@') ? user : 'no-reply@contacrm.local');
+
+  if (!isValidSmtpHost(host)) {
+    return {
+      ok: false,
+      host,
+      port,
+      detail: 'Informe um servidor SMTP válido (ex.: smtp.gmail.com) antes de testar.',
+    };
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: user ? { user, pass } : undefined,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+    });
+    await transporter.verify();
+    const info = await transporter.sendMail({
+      from,
+      to: params.toEmail,
+      subject: 'ContaCRM — Teste de Conexão SMTP Confirmado',
+      text: [
+        'Olá!',
+        '',
+        'Este é um e-mail de teste disparado diretamente pelo ContaCRM para confirmar que a configuração SMTP do escritório está operacional.',
+        '',
+        `Servidor: ${host}:${port} (${secure ? 'SSL/TLS' : 'STARTTLS'})`,
+        `Remetente: ${from}`,
+        `Data/Hora: ${new Date().toLocaleString('pt-BR')}`,
+      ].join('\n'),
+    });
+    return {
+      ok: true,
+      host,
+      port,
+      message_id: info.messageId || null,
+      detail: `Conexão autenticada em ${host}:${port} e e-mail de teste entregue para ${params.toEmail}!`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      host,
+      port,
+      detail: formatFriendlySmtpError(err, host),
+    };
+  }
+}
+
+export interface EmailAttachmentInput {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export interface DispatchEmailResult {
   id: string;
   status: 'smtp_sent' | 'outbox_stored' | 'failed';
@@ -408,6 +526,7 @@ export async function dispatchNativeEmail(params: {
   subject: string;
   body: string;
   signature?: string;
+  attachments?: EmailAttachmentInput[];
   sentBy: string;
 }): Promise<DispatchEmailResult> {
   const id = newId();
@@ -428,6 +547,10 @@ export async function dispatchNativeEmail(params: {
     ? `${params.body.trim()}\n\n--\n${resolvedSignature.trim()}`
     : params.body.trim();
   const category = String(params.category || 'GERAL').toUpperCase();
+  const attachmentNames =
+    params.attachments && params.attachments.length > 0
+      ? params.attachments.map((a) => a.filename).join(', ')
+      : null;
 
   let status: 'smtp_sent' | 'outbox_stored' | 'failed' = 'outbox_stored';
   let provider: 'smtp' | 'outbox' = 'outbox';
@@ -440,15 +563,20 @@ export async function dispatchNativeEmail(params: {
         host: smtp.host,
         port: smtp.port,
         secure: smtp.secure,
-        auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
-        connectionTimeout: 6000,
-        greetingTimeout: 6000,
+        auth: smtp.user ? { user: smtp.user, pass: sanitizeSmtpPassword(smtp.pass, smtp.host) } : undefined,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
       });
       const info = await transporter.sendMail({
         from: smtp.from,
         to: params.toEmail,
         subject: safeSubject,
         text: fullBody,
+        attachments: params.attachments?.map((a) => ({
+          filename: a.filename,
+          content: a.content,
+          contentType: a.contentType || 'application/pdf',
+        })),
       });
       status = 'smtp_sent';
       provider = 'smtp';
@@ -456,21 +584,22 @@ export async function dispatchNativeEmail(params: {
     } catch (err) {
       status = 'failed';
       provider = 'smtp';
-      errorMessage = err instanceof Error ? err.message : 'Erro ao enviar via SMTP';
+      errorMessage = formatFriendlySmtpError(err, smtp.host);
     }
   }
 
   db.prepare(
     `INSERT INTO outbox_emails (
-       id, client_id, obligation_id, template_id, category,
+       id, client_id, obligation_id, template_id, category, channel, attachment_name,
        to_email, subject, body, signature, status, provider, message_id, error_message, sent_by, sent_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, 'email', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     params.clientId || null,
     params.obligationId || null,
     params.templateId || null,
     category,
+    attachmentNames,
     params.toEmail,
     safeSubject,
     params.body.trim(),

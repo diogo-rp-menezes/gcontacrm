@@ -31,6 +31,7 @@ import {
   deliverNativeEmail,
   hashPassword,
 } from '../nativeServices';
+import { dispatchNativeWhatsApp } from '../whatsappService';
 import { DEMO_DEFAULT_PASSWORD } from '../seed';
 import { encryptSecret } from '../crypto';
 import { getOnlineOfficePresence } from '../realtime';
@@ -2835,12 +2836,152 @@ officeRouter.post(
   },
 );
 
+async function readStorageBuffer(storageKey: string | null | undefined): Promise<Buffer | null> {
+  if (!storageKey) return null;
+  const stream = await storageProvider.getReadStream(storageKey);
+  if (!stream) return null;
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return chunks.length > 0 ? Buffer.concat(chunks) : null;
+}
+
+async function dispatchObligationExternalNotifications(params: {
+  actorName: string;
+  clientId: string;
+  obligationId: string | null;
+  title: string;
+  competence: string;
+  dueDate: string;
+  taxAmountCents: number | null;
+  deliveryMode: 'internal' | 'client_tax' | 'client_doc';
+  note?: string | null;
+  documentId?: string | null;
+  isRectification?: boolean;
+  notifyEmail: boolean;
+  notifyWhatsapp: boolean;
+}): Promise<{
+  email_status?: string;
+  whatsapp_status?: string;
+  wa_me_url?: string | null;
+  errors: string[];
+}> {
+  const summary: {
+    email_status?: string;
+    whatsapp_status?: string;
+    wa_me_url?: string | null;
+    errors: string[];
+  } = { errors: [] };
+
+  if (params.deliveryMode === 'internal' || (!params.notifyEmail && !params.notifyWhatsapp)) {
+    return summary;
+  }
+
+  const client = db
+    .prepare(`SELECT legal_name, trade_name, email, phone FROM clients WHERE id = ?`)
+    .get(params.clientId) as
+    | { legal_name: string; trade_name: string; email: string; phone: string }
+    | undefined;
+  if (!client) return summary;
+
+  let attachment: { filename: string; content: Buffer; mimeType: string } | null = null;
+  if (params.documentId) {
+    const docRow = db
+      .prepare(`SELECT name, mime_type, storage_name FROM documents WHERE id = ?`)
+      .get(params.documentId) as { name: string; mime_type: string; storage_name: string | null } | undefined;
+    if (docRow?.storage_name) {
+      const buf = await readStorageBuffer(docRow.storage_name);
+      if (buf) {
+        attachment = {
+          filename: docRow.name,
+          content: buf,
+          mimeType: docRow.mime_type || 'application/pdf',
+        };
+      }
+    }
+  }
+
+  const clientName = client.trade_name || client.legal_name;
+  const dueBr = params.dueDate ? params.dueDate.split('-').reverse().join('/') : '';
+  const amountLine =
+    params.taxAmountCents !== null && params.taxAmountCents !== undefined
+      ? `Valor: R$ ${(params.taxAmountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+      : '';
+  const actionLabel = params.isRectification ? 'Retificada' : 'Disponível';
+  const subject =
+    params.deliveryMode === 'client_tax'
+      ? `Guia ${actionLabel}: ${params.title} (${params.competence}) — ${clientName}`
+      : `Documento ${actionLabel}: ${params.title} (${params.competence}) — ${clientName}`;
+  const body = [
+    `Olá, ${clientName}!`,
+    '',
+    params.deliveryMode === 'client_tax'
+      ? `Informamos que sua guia *${params.title}* referente à competência ${params.competence} já está disponível${attachment ? ' em anexo e também no Portal do Cliente' : ' no Portal do Cliente'}.`
+      : `Informamos que o documento *${params.title}* referente à competência ${params.competence} já está disponível${attachment ? ' em anexo e no Cofre de Documentos' : ' no Cofre de Documentos'}.`,
+    dueBr ? `Vencimento / Prazo: ${dueBr}` : '',
+    amountLine,
+    params.note ? `Observação: ${params.note}` : '',
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+
+  if (params.notifyEmail) {
+    const email = String(client.email || '').trim();
+    if (!email || !email.includes('@')) {
+      summary.email_status = 'skipped_no_email';
+      summary.errors.push('Cliente sem e-mail cadastrado.');
+    } else {
+      const res = await deliverNativeEmail({
+        clientId: params.clientId,
+        obligationId: params.obligationId,
+        category: params.deliveryMode === 'client_tax' ? 'FISCAL' : 'GERAL',
+        toEmail: email,
+        subject,
+        body,
+        attachments: attachment
+          ? [{ filename: attachment.filename, content: attachment.content, contentType: attachment.mimeType }]
+          : undefined,
+        sentBy: params.actorName,
+      });
+      summary.email_status = res.status;
+      if (res.error_message) summary.errors.push(`E-mail: ${res.error_message}`);
+    }
+  }
+
+  if (params.notifyWhatsapp) {
+    const phone = String(client.phone || '').trim();
+    if (!phone) {
+      summary.whatsapp_status = 'skipped_no_phone';
+      summary.errors.push('Cliente sem telefone/WhatsApp cadastrado.');
+    } else {
+      const res = await dispatchNativeWhatsApp({
+        clientId: params.clientId,
+        obligationId: params.obligationId,
+        category: params.deliveryMode === 'client_tax' ? 'FISCAL' : 'GERAL',
+        toPhone: phone,
+        subject,
+        body,
+        attachment,
+        sentBy: params.actorName,
+      });
+      summary.whatsapp_status = res.status;
+      summary.wa_me_url = res.wa_me_url;
+      if (res.error_message && res.status === 'failed') {
+        summary.errors.push(`WhatsApp: ${res.error_message}`);
+      }
+    }
+  }
+
+  return summary;
+}
+
 officeRouter.post(
   '/obligations/:id/execute',
   requireAuth,
   requireRoles('admin', 'manager', 'employee'),
   singleSafeUpload('file'),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const auth = req.auth!;
     const obId = req.params.id;
     const row = db
@@ -3011,7 +3152,29 @@ officeRouter.post(
     const updated = db
       .prepare(`${OBLIGATION_QUERY} WHERE o.id = ?`)
       .get(obId) as Record<string, unknown>;
-    res.json(mapObligationRow(updated, todayIso));
+
+    const notifyEmail = req.body?.notify_email === 'true' || req.body?.notify_email === true;
+    const notifyWhatsapp = req.body?.notify_whatsapp === 'true' || req.body?.notify_whatsapp === true;
+    const externalDelivery = await dispatchObligationExternalNotifications({
+      actorName: auth.name,
+      clientId: String(row.client_id),
+      obligationId: obId,
+      title: `${String(row.code)} — ${String(row.name)}`,
+      competence: String(row.competence),
+      dueDate: nextDueDate,
+      taxAmountCents,
+      deliveryMode,
+      note: completionNote,
+      documentId: docId,
+      isRectification: wasAlreadyPublished,
+      notifyEmail,
+      notifyWhatsapp,
+    });
+
+    res.json({
+      ...mapObligationRow(updated, todayIso),
+      external_delivery: externalDelivery,
+    });
   },
 );
 
@@ -6017,7 +6180,7 @@ officeRouter.post(
   '/smart-inbox/:id/approve',
   requireAuth,
   requireRoles('admin', 'manager', 'employee'),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const auth = req.auth!;
     const iso = new Date().toISOString();
     const tx = db.transaction(() => approveSmartInboxItemTx(auth, req.params.id, iso));
@@ -6027,7 +6190,37 @@ officeRouter.post(
       sendProblem(res, 422, 'Não foi possível aprovar', result.reason);
       return;
     }
-    res.json(result.item);
+
+    const notifyEmail = req.body?.notify_email === true || req.body?.notify_email === 'true';
+    const notifyWhatsapp = req.body?.notify_whatsapp === true || req.body?.notify_whatsapp === 'true';
+    let externalDelivery = undefined;
+    if ((notifyEmail || notifyWhatsapp) && result.item.matched_client_id) {
+      const obRow = result.item.matched_obligation_id
+        ? (db
+            .prepare(`SELECT document_id, due_date, tax_amount_cents FROM client_obligations WHERE id = ?`)
+            .get(result.item.matched_obligation_id) as
+            | { document_id: string | null; due_date: string; tax_amount_cents: number | null }
+            | undefined)
+        : undefined;
+      externalDelivery = await dispatchObligationExternalNotifications({
+        actorName: auth.name,
+        clientId: result.item.matched_client_id,
+        obligationId: result.item.matched_obligation_id,
+        title: result.item.matched_model_name || result.item.original_filename,
+        competence: result.item.extracted_competence || iso.slice(0, 7),
+        dueDate: obRow?.due_date || result.item.extracted_due_date || iso.slice(0, 10),
+        taxAmountCents: obRow?.tax_amount_cents ?? result.item.extracted_amount_cents ?? null,
+        deliveryMode: result.item.matched_model_kind === 'payroll_doc' ? 'client_doc' : 'client_tax',
+        documentId: obRow?.document_id || null,
+        notifyEmail,
+        notifyWhatsapp,
+      });
+    }
+
+    res.json({
+      ...result.item,
+      external_delivery: externalDelivery,
+    });
   },
 );
 
@@ -6035,13 +6228,16 @@ officeRouter.post(
   '/smart-inbox/approve-batch',
   requireAuth,
   requireRoles('admin', 'manager', 'employee'),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const auth = req.auth!;
     const rawIds = req.body?.item_ids;
     if (!Array.isArray(rawIds) || rawIds.length === 0) {
       sendProblem(res, 422, 'Seleção obrigatória', 'Selecione ao menos um item para aprovar em lote.');
       return;
     }
+
+    const notifyEmail = req.body?.notify_email === true || req.body?.notify_email === 'true';
+    const notifyWhatsapp = req.body?.notify_whatsapp === true || req.body?.notify_whatsapp === 'true';
 
     const ids = Array.from(new Set(rawIds.map(String).filter(Boolean))).slice(0, 50);
     const iso = new Date().toISOString();
@@ -6057,9 +6253,45 @@ officeRouter.post(
     });
     tx();
 
+    let emailDispatched = 0;
+    let whatsappDispatched = 0;
+    if (notifyEmail || notifyWhatsapp) {
+      for (const item of approved) {
+        if (!item.matched_client_id) continue;
+        const obRow = item.matched_obligation_id
+          ? (db
+              .prepare(`SELECT document_id, due_date, tax_amount_cents FROM client_obligations WHERE id = ?`)
+              .get(item.matched_obligation_id) as
+              | { document_id: string | null; due_date: string; tax_amount_cents: number | null }
+              | undefined)
+          : undefined;
+        const delivery = await dispatchObligationExternalNotifications({
+          actorName: auth.name,
+          clientId: item.matched_client_id,
+          obligationId: item.matched_obligation_id,
+          title: item.matched_model_name || item.original_filename,
+          competence: item.extracted_competence || iso.slice(0, 7),
+          dueDate: obRow?.due_date || item.extracted_due_date || iso.slice(0, 10),
+          taxAmountCents: obRow?.tax_amount_cents ?? item.extracted_amount_cents ?? null,
+          deliveryMode: item.matched_model_kind === 'payroll_doc' ? 'client_doc' : 'client_tax',
+          documentId: obRow?.document_id || null,
+          notifyEmail,
+          notifyWhatsapp,
+        });
+        if (delivery.email_status === 'smtp_sent' || delivery.email_status === 'outbox_stored') {
+          emailDispatched += 1;
+        }
+        if (delivery.whatsapp_status === 'smtp_sent' || delivery.whatsapp_status === 'outbox_stored') {
+          whatsappDispatched += 1;
+        }
+      }
+    }
+
     res.json({
       approved_count: approved.length,
       skipped_count: skipped.length,
+      email_dispatched: emailDispatched,
+      whatsapp_dispatched: whatsappDispatched,
       approved,
       skipped,
     });

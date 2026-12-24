@@ -774,6 +774,14 @@ export function initSchema(): void {
   ensureColumn('form_submissions', 'triaged_at', 'TEXT');
   ensureColumn('outbox_emails', 'template_id', 'TEXT');
   ensureColumn('outbox_emails', 'category', "TEXT NOT NULL DEFAULT 'GERAL'");
+  ensureColumn('outbox_emails', 'channel', "TEXT NOT NULL DEFAULT 'email'");
+  ensureColumn('outbox_emails', 'attachment_name', 'TEXT');
+  ensureColumn('office_config', 'whatsapp_provider', "TEXT NOT NULL DEFAULT 'off'");
+  ensureColumn('office_config', 'whatsapp_base_url', 'TEXT');
+  ensureColumn('office_config', 'whatsapp_instance', 'TEXT');
+  ensureColumn('office_config', 'whatsapp_api_key', 'TEXT');
+  ensureColumn('office_config', 'whatsapp_phone_number_id', 'TEXT');
+  ensureColumn('office_config', 'whatsapp_access_token', 'TEXT');
   ensureColumn('request_types', 'native_form_id', 'TEXT');
   ensureColumn('request_types', 'code', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('request_types', 'instructions', "TEXT NOT NULL DEFAULT ''");

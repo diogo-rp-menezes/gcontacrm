@@ -19,12 +19,20 @@ import {
 } from '../db';
 import { encryptSecret } from '../crypto';
 import {
+  buildRequestsReportPdfBuffer,
   deliverNativeEmail,
   getOfficeSmtpConfig,
   getWebRtcIceServers,
   resendOutboxEmail,
+  sanitizeSmtpPassword,
+  testSmtpDelivery,
   verifySmtpConnection,
 } from '../nativeServices';
+import {
+  dispatchNativeWhatsApp,
+  resolveWhatsAppConfig,
+  sendWhatsAppMessage,
+} from '../whatsappService';
 import { resetAndReseedDatabase } from '../seed';
 import {
   addBusinessDays,
@@ -73,6 +81,7 @@ function loadOfficeConfig(): OfficeConfig {
 
   const isProd = process.env.NODE_ENV === 'production';
   const smtp = getOfficeSmtpConfig();
+  const wa = resolveWhatsAppConfig();
   const icalToken = String(row?.ical_token || '');
   return {
     office_name: String(row?.office_name || 'ContaCRM Escritório Contábil'),
@@ -88,6 +97,14 @@ function loadOfficeConfig(): OfficeConfig {
     smtp_password_configured: Boolean(smtp.pass),
     smtp_configured: smtp.configured,
     smtp_source: smtp.source,
+    whatsapp_provider: wa.provider,
+    whatsapp_base_url: wa.base_url,
+    whatsapp_instance: wa.instance,
+    whatsapp_api_key_configured: Boolean(wa.api_key),
+    whatsapp_phone_number_id: wa.phone_number_id,
+    whatsapp_access_token_configured: Boolean(wa.access_token),
+    whatsapp_configured: wa.configured,
+    whatsapp_source: wa.source,
     ical_token: icalToken,
     ical_feed_path: `/api/v1/public/calendars/${icalToken}.ics`,
     demo_mode: isProd ? false : Boolean(row?.demo_mode ?? 1),
@@ -176,6 +193,14 @@ function mapEmailTemplateRow(r: Record<string, unknown>): EmailTemplate {
 }
 
 function mapOutboxRow(r: Record<string, unknown>): OutboxEmail {
+  const rawProvider = String(r.provider || 'outbox');
+  const provider: OutboxEmail['provider'] =
+    rawProvider === 'smtp' ||
+    rawProvider === 'evolution_api' ||
+    rawProvider === 'meta_cloud' ||
+    rawProvider === 'wa_me'
+      ? rawProvider
+      : 'outbox';
   return {
     id: String(r.id),
     client_id: r.client_id ? String(r.client_id) : null,
@@ -184,6 +209,8 @@ function mapOutboxRow(r: Record<string, unknown>): OutboxEmail {
     template_id: r.template_id ? String(r.template_id) : null,
     template_name: r.template_name ? String(r.template_name) : null,
     category: normalizeEmailCategory(r.category),
+    channel: r.channel === 'whatsapp' ? 'whatsapp' : 'email',
+    attachment_name: r.attachment_name ? String(r.attachment_name) : null,
     to_email: String(r.to_email),
     subject: String(r.subject),
     body: String(r.body),
@@ -194,7 +221,7 @@ function mapOutboxRow(r: Record<string, unknown>): OutboxEmail {
         : r.status === 'failed'
           ? 'failed'
           : 'outbox_stored',
-    provider: r.provider === 'smtp' ? 'smtp' : 'outbox',
+    provider,
     message_id: r.message_id ? String(r.message_id) : null,
     error_message: r.error_message ? String(r.error_message) : null,
     sent_by: String(r.sent_by),
@@ -433,12 +460,41 @@ function handleUpdateConfig(req: AuthedRequest, res: any) {
       : String(current?.smtp_user || '');
   const smtpPass =
     req.body?.smtp_pass !== undefined && String(req.body.smtp_pass).trim() !== ''
-      ? encryptSecret(String(req.body.smtp_pass))
+      ? encryptSecret(sanitizeSmtpPassword(String(req.body.smtp_pass), smtpHost))
       : String(current?.smtp_pass || '');
   const smtpFrom =
     req.body?.smtp_from !== undefined
       ? String(req.body.smtp_from).trim()
       : String(current?.smtp_from || officeEmail);
+
+  const rawWaProvider =
+    req.body?.whatsapp_provider !== undefined
+      ? String(req.body.whatsapp_provider).trim().toLowerCase()
+      : String(current?.whatsapp_provider || 'off');
+  const waProvider =
+    rawWaProvider === 'evolution_api' || rawWaProvider === 'meta_cloud' ? rawWaProvider : 'off';
+  const waBaseUrl =
+    req.body?.whatsapp_base_url !== undefined
+      ? String(req.body.whatsapp_base_url).trim().replace(/\/+$/, '')
+      : String(current?.whatsapp_base_url || '');
+  const waInstance =
+    req.body?.whatsapp_instance !== undefined
+      ? String(req.body.whatsapp_instance).trim()
+      : String(current?.whatsapp_instance || '');
+  const waApiKey =
+    req.body?.whatsapp_api_key !== undefined && String(req.body.whatsapp_api_key).trim() !== ''
+      ? encryptSecret(String(req.body.whatsapp_api_key).trim())
+      : String(current?.whatsapp_api_key || '');
+  const waPhoneNumberId =
+    req.body?.whatsapp_phone_number_id !== undefined
+      ? String(req.body.whatsapp_phone_number_id).trim()
+      : String(current?.whatsapp_phone_number_id || '');
+  const waAccessToken =
+    req.body?.whatsapp_access_token !== undefined &&
+    String(req.body.whatsapp_access_token).trim() !== ''
+      ? encryptSecret(String(req.body.whatsapp_access_token).trim())
+      : String(current?.whatsapp_access_token || '');
+
   const isProd = process.env.NODE_ENV === 'production';
   const demoMode = isProd
     ? 0
@@ -465,6 +521,12 @@ function handleUpdateConfig(req: AuthedRequest, res: any) {
        smtp_user = ?,
        smtp_pass = ?,
        smtp_from = ?,
+       whatsapp_provider = ?,
+       whatsapp_base_url = ?,
+       whatsapp_instance = ?,
+       whatsapp_api_key = ?,
+       whatsapp_phone_number_id = ?,
+       whatsapp_access_token = ?,
        ical_token = ?,
        demo_mode = ?,
        updated_at = ?,
@@ -480,6 +542,12 @@ function handleUpdateConfig(req: AuthedRequest, res: any) {
     smtpUser,
     smtpPass,
     smtpFrom,
+    waProvider,
+    waBaseUrl,
+    waInstance,
+    waApiKey,
+    waPhoneNumberId,
+    waAccessToken,
     icalToken,
     demoMode,
     iso,
@@ -496,6 +564,7 @@ function handleUpdateConfig(req: AuthedRequest, res: any) {
       office_name: officeName,
       office_email: officeEmail,
       smtp_host: smtpHost || 'outbox_local',
+      whatsapp_provider: waProvider,
       demo_mode: Boolean(demoMode),
     },
   });
@@ -514,6 +583,107 @@ nativeHubRouter.put(
   requireAuth,
   requireRoles('admin', 'manager'),
   handleUpdateConfig,
+);
+
+nativeHubRouter.post(
+  '/office/smtp/test',
+  requireAuth,
+  requireRoles('admin', 'manager'),
+  async (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const toEmail = String(req.body?.to_email || auth.email || '').trim();
+    if (!isValidEmail(toEmail)) {
+      sendProblem(res, 422, 'E-mail inválido', 'Informe um e-mail de destino válido para o teste.');
+      return;
+    }
+
+    const overrideConfig =
+      req.body?.smtp_host !== undefined ||
+      req.body?.smtp_user !== undefined ||
+      req.body?.smtp_pass !== undefined
+        ? {
+            host: req.body?.smtp_host !== undefined ? String(req.body.smtp_host) : undefined,
+            port: req.body?.smtp_port !== undefined ? Number(req.body.smtp_port) : undefined,
+            secure: req.body?.smtp_secure !== undefined ? Boolean(req.body.smtp_secure) : undefined,
+            user: req.body?.smtp_user !== undefined ? String(req.body.smtp_user) : undefined,
+            pass: req.body?.smtp_pass !== undefined ? String(req.body.smtp_pass) : undefined,
+            from: req.body?.smtp_from !== undefined ? String(req.body.smtp_from) : undefined,
+          }
+        : undefined;
+
+    const result = await testSmtpDelivery({ toEmail, overrideConfig });
+    res.json(result);
+  },
+);
+
+nativeHubRouter.post(
+  '/office/whatsapp/test',
+  requireAuth,
+  requireRoles('admin', 'manager'),
+  async (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const toPhone = String(req.body?.to_phone || '').trim();
+    if (!toPhone) {
+      sendProblem(
+        res,
+        422,
+        'Telefone obrigatório',
+        'Informe um número de WhatsApp com DDD (ex.: 11999998888) para o teste.',
+      );
+      return;
+    }
+
+    const includeTestPdf = Boolean(req.body?.include_test_pdf);
+    const officeCfg = loadOfficeConfig();
+    const text =
+      String(req.body?.message || '').trim() ||
+      `Olá! Teste de integração WhatsApp do *${officeCfg.office_name}* (ContaCRM) realizado por ${auth.name}.${includeTestPdf ? '\n\nSegue PDF de teste em anexo.' : ''}`;
+
+    const attachment = includeTestPdf
+      ? {
+          filename: 'ContaCRM-Teste-WhatsApp.pdf',
+          content: buildRequestsReportPdfBuffer({
+            officeName: officeCfg.office_name,
+            generatedBy: auth.name,
+            generatedAtIso: new Date().toISOString(),
+            statusFilterLabel: 'Teste de Anexo WhatsApp',
+            departmentFilterLabel: 'Integração Evolution / Meta Cloud',
+            items: [],
+          }),
+          mimeType: 'application/pdf',
+        }
+      : null;
+
+    const overrideConfig =
+      req.body?.whatsapp_provider !== undefined
+        ? {
+            provider: req.body.whatsapp_provider,
+            base_url: req.body.whatsapp_base_url,
+            instance: req.body.whatsapp_instance,
+            api_key: req.body.whatsapp_api_key,
+            phone_number_id: req.body.whatsapp_phone_number_id,
+            access_token: req.body.whatsapp_access_token,
+          }
+        : undefined;
+
+    const result = await sendWhatsAppMessage({
+      toPhone,
+      text,
+      attachment,
+      overrideConfig,
+    });
+
+    res.json({
+      ok: result.ok,
+      provider: result.provider,
+      message_id: result.message_id,
+      wa_me_url: result.wa_me_url,
+      normalized_phone: result.normalized_phone,
+      detail: result.ok
+        ? `Mensagem${includeTestPdf ? ' com PDF anexo' : ''} enviada com sucesso via ${result.provider === 'evolution_api' ? 'Evolution API' : 'Meta Cloud API'}!`
+        : result.error_message || 'Não foi possível enviar a mensagem de teste.',
+    });
+  },
 );
 
 /* ---- NATIVE DIAGNOSTICS (ZERO GOOGLE TRAFFIC) ---- */
@@ -947,7 +1117,11 @@ nativeHubRouter.get('/workspace/gmail/outbox', requireAuth, handleListOutbox);
 
 async function handleSendEmail(req: AuthedRequest, res: any) {
   const auth = req.auth!;
+  const channelRaw = String(req.body?.channel || 'email').trim().toLowerCase();
+  const channel: 'email' | 'whatsapp' | 'both' =
+    channelRaw === 'whatsapp' ? 'whatsapp' : channelRaw === 'both' ? 'both' : 'email';
   const toEmail = String(req.body?.to_email || req.body?.to || '').trim();
+  const toPhone = String(req.body?.to_phone || '').trim();
   const rawSubject = String(req.body?.subject || '').trim();
   const rawBody = String(req.body?.body || '').trim();
   const clientId = req.body?.client_id ? String(req.body.client_id) : null;
@@ -958,16 +1132,31 @@ async function handleSendEmail(req: AuthedRequest, res: any) {
   let category = normalizeEmailCategory(req.body?.category);
 
   if (clientId && !canAccessClient(auth, clientId)) {
-    sendProblem(res, 403, 'Acesso negado', 'Sem permissão para enviar e-mails para este cliente.');
+    sendProblem(res, 403, 'Acesso negado', 'Sem permissão para enviar comunicados para este cliente.');
     return;
   }
 
-  if (!isValidEmail(toEmail)) {
+  const clientRow = clientId
+    ? (db
+        .prepare(`SELECT trade_name, legal_name, document, tax_regime, email, phone FROM clients WHERE id = ?`)
+        .get(clientId) as
+        | { trade_name: string; legal_name: string; document: string; tax_regime: string; email: string; phone: string }
+        | undefined)
+    : undefined;
+
+  const resolvedEmail = toEmail || String(clientRow?.email || '').trim();
+  const resolvedPhone = toPhone || String(clientRow?.phone || '').trim();
+
+  if ((channel === 'email' || channel === 'both') && !isValidEmail(resolvedEmail)) {
     sendProblem(res, 422, 'Destinatário inválido', 'Informe um endereço de e-mail válido.');
     return;
   }
+  if ((channel === 'whatsapp' || channel === 'both') && !resolvedPhone) {
+    sendProblem(res, 422, 'Telefone obrigatório', 'Informe o WhatsApp do destinatário (com DDD).');
+    return;
+  }
   if (!rawSubject || !rawBody) {
-    sendProblem(res, 422, 'Campos obrigatórios', 'Informe o assunto e a mensagem do e-mail.');
+    sendProblem(res, 422, 'Campos obrigatórios', 'Informe o assunto e a mensagem do comunicado.');
     return;
   }
 
@@ -983,14 +1172,6 @@ async function handleSendEmail(req: AuthedRequest, res: any) {
   }
 
   const officeCfg = loadOfficeConfig();
-  const clientRow = clientId
-    ? (db
-        .prepare(`SELECT trade_name, legal_name, document, tax_regime FROM clients WHERE id = ?`)
-        .get(clientId) as
-        | { trade_name: string; legal_name: string; document: string; tax_regime: string }
-        | undefined)
-    : undefined;
-
   const renderCtx = {
     clientName: clientRow ? clientRow.trade_name || clientRow.legal_name : undefined,
     legalName: clientRow?.legal_name,
@@ -1002,38 +1183,63 @@ async function handleSendEmail(req: AuthedRequest, res: any) {
   const subject = renderEmailTemplate(rawSubject, renderCtx, { singleLine: true });
   const body = renderEmailTemplate(rawBody, renderCtx);
 
-  const delivered = await deliverNativeEmail({
-    clientId,
-    templateId: validTemplateId,
-    category,
-    toEmail,
-    subject,
-    body,
-    signature: officeCfg.default_email_signature,
-    sentBy: auth.name,
-  });
+  let primaryId = '';
+  let emailDelivered: Awaited<ReturnType<typeof deliverNativeEmail>> | null = null;
+  let waDelivered: Awaited<ReturnType<typeof dispatchNativeWhatsApp>> | null = null;
+
+  if (channel === 'email' || channel === 'both') {
+    emailDelivered = await deliverNativeEmail({
+      clientId,
+      templateId: validTemplateId,
+      category,
+      toEmail: resolvedEmail,
+      subject,
+      body,
+      signature: officeCfg.default_email_signature,
+      sentBy: auth.name,
+    });
+    primaryId = emailDelivered.id;
+  }
+
+  if (channel === 'whatsapp' || channel === 'both') {
+    waDelivered = await dispatchNativeWhatsApp({
+      clientId,
+      templateId: validTemplateId,
+      category,
+      toPhone: resolvedPhone,
+      subject,
+      body,
+      sentBy: auth.name,
+    });
+    if (!primaryId) primaryId = waDelivered.id;
+  }
 
   writeAuditLog({
     actorUserId: auth.user_id,
     actorName: auth.name,
     action: 'outbox.email_dispatched',
     entityType: 'outbox_email',
-    entityId: delivered.id,
+    entityId: primaryId,
     after: {
-      to_email: toEmail,
+      channel,
+      to_email: resolvedEmail || null,
+      to_phone: resolvedPhone || null,
       subject,
       category,
       template_id: validTemplateId,
-      status: delivered.status,
-      provider: delivered.provider,
+      email_status: emailDelivered?.status || null,
+      whatsapp_status: waDelivered?.status || null,
     },
   });
 
   const row = db
     .prepare(`${OUTBOX_SELECT_SQL} WHERE o.id = ?`)
-    .get(delivered.id) as Record<string, unknown>;
+    .get(primaryId) as Record<string, unknown>;
 
-  res.status(201).json(mapOutboxRow(row));
+  res.status(201).json({
+    ...mapOutboxRow(row),
+    wa_me_url: waDelivered?.wa_me_url || null,
+  });
 }
 
 nativeHubRouter.post(
@@ -1104,12 +1310,16 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
     if (!req.body?.category) category = normalizeEmailCategory(tpl.category);
   }
 
+  const channelRaw = String(req.body?.channel || 'email').trim().toLowerCase();
+  const channel: 'email' | 'whatsapp' | 'both' =
+    channelRaw === 'whatsapp' ? 'whatsapp' : channelRaw === 'both' ? 'both' : 'email';
+
   const officeCfg = loadOfficeConfig();
   const sent: OutboxEmail[] = [];
   const skipped: BulkEmailSkippedItem[] = [];
 
   const selectClientStmt = db.prepare(
-    `SELECT id, legal_name, trade_name, document, email, tax_regime, status FROM clients WHERE id = ?`,
+    `SELECT id, legal_name, trade_name, document, email, phone, tax_regime, status FROM clients WHERE id = ?`,
   );
   const selectOutboxStmt = db.prepare(`${OUTBOX_SELECT_SQL} WHERE o.id = ?`);
 
@@ -1121,6 +1331,7 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
           trade_name: string;
           document: string;
           email: string;
+          phone: string;
           tax_regime: string;
           status: string;
         }
@@ -1140,12 +1351,32 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
       continue;
     }
     const targetEmail = String(client.email || '').trim();
-    if (!isValidEmail(targetEmail)) {
+    const targetPhone = String(client.phone || '').trim();
+    const wantsEmail = channel === 'email' || channel === 'both';
+    const wantsWa = channel === 'whatsapp' || channel === 'both';
+
+    if (wantsEmail && !wantsWa && !isValidEmail(targetEmail)) {
       skipped.push({
         client_id: cid,
         client_name: displayName,
         email: targetEmail,
         reason: 'E-mail inválido ou ausente',
+      });
+      continue;
+    }
+    if (wantsWa && !wantsEmail && !targetPhone) {
+      skipped.push({
+        client_id: cid,
+        client_name: displayName,
+        reason: 'Telefone/WhatsApp ausente no cadastro do cliente',
+      });
+      continue;
+    }
+    if (wantsEmail && wantsWa && !isValidEmail(targetEmail) && !targetPhone) {
+      skipped.push({
+        client_id: cid,
+        client_name: displayName,
+        reason: 'E-mail e WhatsApp ausentes no cadastro',
       });
       continue;
     }
@@ -1162,19 +1393,34 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
     const renderedSubject = renderEmailTemplate(rawSubject, renderCtx, { singleLine: true });
     const renderedBody = renderEmailTemplate(rawBody, renderCtx);
 
-    const delivered = await deliverNativeEmail({
-      clientId: cid,
-      templateId: validTemplateId,
-      category,
-      toEmail: targetEmail,
-      subject: renderedSubject,
-      body: renderedBody,
-      signature: officeCfg.default_email_signature,
-      sentBy: auth.name,
-    });
+    if (wantsEmail && isValidEmail(targetEmail)) {
+      const delivered = await deliverNativeEmail({
+        clientId: cid,
+        templateId: validTemplateId,
+        category,
+        toEmail: targetEmail,
+        subject: renderedSubject,
+        body: renderedBody,
+        signature: officeCfg.default_email_signature,
+        sentBy: auth.name,
+      });
+      const row = selectOutboxStmt.get(delivered.id) as Record<string, unknown> | undefined;
+      if (row) sent.push(mapOutboxRow(row));
+    }
 
-    const row = selectOutboxStmt.get(delivered.id) as Record<string, unknown> | undefined;
-    if (row) sent.push(mapOutboxRow(row));
+    if (wantsWa && targetPhone) {
+      const waDelivered = await dispatchNativeWhatsApp({
+        clientId: cid,
+        templateId: validTemplateId,
+        category,
+        toPhone: targetPhone,
+        subject: renderedSubject,
+        body: renderedBody,
+        sentBy: auth.name,
+      });
+      const row = selectOutboxStmt.get(waDelivered.id) as Record<string, unknown> | undefined;
+      if (row) sent.push(mapOutboxRow(row));
+    }
   }
 
   if (sent.length > 0) {

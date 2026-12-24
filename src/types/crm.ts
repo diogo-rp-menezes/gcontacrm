@@ -1172,12 +1172,14 @@ export interface OutboxEmail {
   template_id?: string | null;
   template_name?: string | null;
   category?: EmailTemplateCategory;
+  channel?: 'email' | 'whatsapp';
+  attachment_name?: string | null;
   to_email: string;
   subject: string;
   body: string;
   signature: string;
   status: 'smtp_sent' | 'outbox_stored' | 'failed';
-  provider: 'smtp' | 'outbox';
+  provider: 'smtp' | 'outbox' | 'evolution_api' | 'meta_cloud' | 'wa_me';
   message_id: string | null;
   error_message: string | null;
   sent_by: string;
@@ -1188,6 +1190,7 @@ export interface BulkEmailSendPayload {
   client_ids: string[];
   template_id?: string | null;
   category?: EmailTemplateCategory;
+  channel?: 'email' | 'whatsapp' | 'both';
   subject: string;
   body: string;
   competence?: string;
@@ -1237,6 +1240,8 @@ export interface FiscalTask {
   completed_by: string | null;
 }
 
+export type WhatsAppProviderType = 'off' | 'evolution_api' | 'meta_cloud';
+
 export interface OfficeConfig {
   office_name: string;
   office_email: string;
@@ -1249,12 +1254,37 @@ export interface OfficeConfig {
   smtp_password_configured: boolean;
   smtp_configured?: boolean;
   smtp_source: 'env' | 'database' | 'none';
+  whatsapp_provider: WhatsAppProviderType;
+  whatsapp_base_url: string;
+  whatsapp_instance: string;
+  whatsapp_api_key_configured: boolean;
+  whatsapp_phone_number_id: string;
+  whatsapp_access_token_configured: boolean;
+  whatsapp_configured: boolean;
+  whatsapp_source: 'env' | 'database' | 'none';
   ical_token: string;
   ical_feed_path: string;
   demo_mode: boolean;
   demo_totp_code: string | null;
   updated_at: string | null;
   updated_by: string | null;
+}
+
+export interface SmtpTestResult {
+  ok: boolean;
+  host: string;
+  port: number;
+  message_id?: string | null;
+  detail: string;
+}
+
+export interface WhatsAppTestResult {
+  ok: boolean;
+  provider: string;
+  message_id: string | null;
+  wa_me_url: string | null;
+  normalized_phone: string | null;
+  detail: string;
 }
 
 export interface NativeHubEmployeeRow {
