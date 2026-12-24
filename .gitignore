@@ -9,3 +9,5 @@ coverage/
 data/
 .playwright-cli/
 .aistudio/
+video-studio/node_modules/
+video-studio/out/

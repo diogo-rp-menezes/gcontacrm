@@ -73,7 +73,19 @@ Este documento registra a **memória evolutiva do ContaCRM** (*O que era → Por
 
 ## 3. Roadmap Futuro Sugerido
 
-1. **Refatoração Modular das Rotas**: quebrar `office.ts` em `office/fiscal.ts`, `office/smartInbox.ts`, `office/team.ts` e `office/departments.ts`.
-2. **OCR Fallback na Caixa de Entrada**: suporte automático para guias/comprovantes escaneados como imagem.
-3. **Conectores Contábeis Externos (Opt-in)**: consulta automática de CNPJ/CNAE/QSA na Receita Federal e captura automática de certidões negativas (CND).
-4. **PostgreSQL + S3/R2 em Produção Multi-Tenant**: para operação SaaS com múltiplos escritórios em escala horizontal.
+1. **Bot Omnichannel WhatsApp Integrado ao ContaCRM (Evolution API / Meta Cloud — 3 Fases)**:
+   - **Problema que resolve**: 60%–80% das mensagens recebidas pelo escritório são repetitivas (*2ª via de DAS/GFD, valor de guia, contrato social, status de pedido*) e parte dos clientes prefere interagir exclusivamente pelo WhatsApp sem acessar portais web.
+   - **Fase 1 — Autoatendimento Determinístico via Webhook (`POST /api/v1/webhooks/evolution`, custo zero de IA)**:
+     - Autenticação estrita LGPD pelo telefone cadastrado (`clients.phone` / `client_users.phone`) + confirmação opcional dos 4 últimos dígitos do CNPJ antes de enviar PDFs sensíveis.
+     - Menu objetivo: `1` Minhas Guias em Aberto (envia PDF direto no WhatsApp), `2` Enviar Comprovante de Pagamento (anexa na guia, marca como Pago e salva no Cofre), `3` Abrir Solicitação oficial (`#AAAA-NNNNNN` roteada por departamento), `4` Acompanhar Status/SLA dos pedidos.
+   - **Fase 2 — Ponte Bidirecional no Chat da Solicitação**:
+     - Mensagem do analista no ContaCRM chega no WhatsApp do cliente; resposta do cliente no WhatsApp entra na timeline oficial da Solicitação (mantendo pausa/retomada de SLA).
+   - **Fase 3 — Linguagem Natural Controlada (Opcional, via Evolution Bot / LLM)**:
+     - Interpreta intenções naturais (*"manda meu DAS de novembro"*) apenas para acionar as funções seguras da Fase 1 — **estritamente bloqueada** de emitir consultoria ou cálculos tributários livres (risco jurídico zero).
+   - **Pré-requisitos de infraestrutura**: Evolution API em VPS fixa com HTTPS permanente (sem Quick Tunnel temporário) e backend sempre ativo; migração recomendada para **Meta WhatsApp Cloud API Oficial** ao escalar para alto volume de clientes.
+2. **Central de Vídeos Curtos de Onboarding & Ajuda (Remotion + Narração PT-BR)**:
+   - Expandir o piloto criado em `video-studio/` (`ContaCRM-Portal-Cliente-Intro.mp4`, 1080p com narração neural PT-BR + legendas grandes) para uma mini-série de 4–5 vídeos curtos (30–45s) embutidos em uma aba **"Vídeos de Ajuda"** no Portal do Cliente e prontos para envio automático no WhatsApp de boas-vindas.
+3. **Refatoração Modular das Rotas**: quebrar `office.ts` em `office/fiscal.ts`, `office/smartInbox.ts`, `office/team.ts` e `office/departments.ts`.
+4. **OCR Fallback na Caixa de Entrada**: suporte automático para guias/comprovantes escaneados como imagem.
+5. **Conectores Contábeis Externos (Opt-in)**: consulta automática de CNPJ/CNAE/QSA na Receita Federal e captura automática de certidões negativas (CND).
+6. **PostgreSQL + S3/R2 em Produção Multi-Tenant**: para operação SaaS com múltiplos escritórios em escala horizontal.
