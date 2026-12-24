@@ -13,6 +13,8 @@ const VIEW_TO_SLUG: Record<string, string> = {
   docs: '/cofre',
   reqs: '/solicitacoes',
   cal: '/agenda-fiscal',
+  inbox: '/caixa-entrada',
+  'fiscal-rules': '/regras-fiscais',
   'native-hub': '/comunicacao',
   forms: '/formularios',
   types: '/servicos',

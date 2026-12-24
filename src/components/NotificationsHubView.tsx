@@ -73,7 +73,7 @@ export const NotificationsHubView: React.FC<NotificationsHubViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | NotificationHubCategory>('ALL');
   const [onlyCritical, setOnlyCritical] = useState(false);
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
+  const [viewMode] = useState<'calendar' | 'list'>('list');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -397,33 +397,6 @@ export const NotificationsHubView: React.FC<NotificationsHubViewProps> = ({
         </div>
 
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
-          <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-            <button
-              type="button"
-              onClick={() => setViewMode('calendar')}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                viewMode === 'calendar'
-                  ? 'bg-amber-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>Calendário</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-amber-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>Lista</span>
-            </button>
-          </div>
-
           <button
             type="button"
             disabled={loading || busy}

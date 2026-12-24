@@ -20,6 +20,7 @@ import {
   Moon,
   Search,
   Server,
+  Settings2,
   ShieldCheck,
   Sun,
   UserCog,
@@ -93,6 +94,14 @@ const SecurityModal = lazy(() =>
 const FiscalCalendarView = lazy(() =>
   import('./components/OperationsViews').then((m) => ({ default: m.FiscalCalendarView })),
 );
+const SmartInboxView = lazy(() =>
+  import('./components/fiscal/SmartInboxView').then((m) => ({ default: m.SmartInboxView })),
+);
+const FiscalRulesSettingsView = lazy(() =>
+  import('./components/fiscal/FiscalRulesSettingsView').then((m) => ({
+    default: m.FiscalRulesSettingsView,
+  })),
+);
 const NativeFormsView = lazy(() =>
   import('./components/NativeFormsView').then((m) => ({ default: m.NativeFormsView })),
 );
@@ -120,7 +129,9 @@ const VIEW_LABELS: Record<string, string> = {
   clients: 'Carteira de Clientes',
   docs: 'Cofre de Documentos',
   reqs: 'Solicitações e Atendimento',
-  cal: 'Calendário Fiscal',
+  cal: 'Agenda Fiscal',
+  inbox: 'Caixa de Entrada Inteligente',
+  'fiscal-rules': 'Regras Fiscais & Modelos',
   'native-hub': 'Comunicação e Agenda',
   forms: 'Formulários de Coleta',
   types: 'Tipos de Serviço e Prazos',
@@ -590,6 +601,7 @@ export default function App() {
             { id: 'clients', label: 'Carteira de Clientes', icon: <CorporateCnpjDuotoneIcon className="w-4 h-4" /> },
             { id: 'reqs', label: 'Solicitações', icon: <QuickRequestDuotoneIcon className="w-4 h-4" /> },
             { id: 'cal', label: 'Agenda Fiscal', icon: <FiscalCalendarDuotoneIcon className="w-4 h-4" /> },
+            { id: 'inbox', label: 'Caixa de Entrada', icon: <Inbox className="w-4 h-4" /> },
             { id: 'docs', label: 'Cofre de Documentos', icon: <VaultDuotoneIcon className="w-4 h-4" /> },
           ],
         },
@@ -598,12 +610,12 @@ export default function App() {
           items: [
             { id: 'native-hub', label: 'Comunicação e Agenda', icon: <Server className="w-4 h-4" /> },
             { id: 'forms', label: 'Formulários de Coleta', icon: <ClipboardList className="w-4 h-4" /> },
-            { id: 'not', label: 'Notificações', icon: <PushAlertsDuotoneIcon className="w-4 h-4" />, badge: unreadCount },
           ],
         },
         {
           title: 'Gestão & Configurações',
           items: [
+            { id: 'fiscal-rules', label: 'Regras Fiscais & Modelos', icon: <Settings2 className="w-4 h-4" /> },
             { id: 'types', label: 'Tipos de Serviço', icon: <Layers className="w-4 h-4" /> },
             { id: 'deps', label: 'Departamentos', icon: <Building2 className="w-4 h-4" /> },
             { id: 'emps', label: 'Equipe e CRC', icon: <UserCog className="w-4 h-4" /> },
@@ -1006,6 +1018,19 @@ export default function App() {
               departments={departments}
               departmentFilter={activeDepartmentFilter}
               onChangeDepartmentFilter={setActiveDepartmentFilter}
+              onToast={showToast}
+            />
+          )}
+
+          {view === 'inbox' && !isClient && (
+            <SmartInboxView clients={clients} onToast={showToast} />
+          )}
+
+          {view === 'fiscal-rules' && !isClient && (
+            <FiscalRulesSettingsView
+              currentUser={currentUser}
+              clients={clients}
+              departments={departments}
               onToast={showToast}
             />
           )}
