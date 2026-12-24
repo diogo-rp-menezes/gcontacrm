@@ -7,8 +7,8 @@ Sistema de CRM operacional **Enterprise** para escritórios de contabilidade com
 - **Backend**: Node.js + Express 4 + WebSocket (`ws`) + SQLite (`better-sqlite3` em modo WAL, **38 tabelas**).
 - **Frontend**: React 19 + Vite 8 + Tailwind CSS v4 + Recharts + Dedicated Web Worker + Service Worker (`public/push-sw.js`) + PWA (`public/manifest.webmanifest`).
 - **Motor de Documentos & Automação Fiscal**: Leitura nativa de PDFs reais (fontes CID/ToUnicode da Caixa FGTS Digital, Receita Federal DARF/DAS e sistemas de folha) com **`pdfjs-dist`**, anti-duplicidade **SHA-256**, casamento por CNPJ completo/alfanumérico RFB 2026 e **CNPJ Raiz (8 dígitos)**, e régua preventiva em **2 estágios**.
-- **Segurança**: Senhas `scrypt`, 2FA TOTP RFC 6238 com QR Code local, JWT HS256 (15 min) + Refresh Token rotativo (7 dias) com gestão de sessões, `helmet`, `express-rate-limit`, filtro de uploads Multer, criptografia `AES-256-GCM` em repouso (`totp_secret` e `smtp_pass`) e `audit_logs` imutável via triggers SQLite.
-- **Subsistemas Nativos**: Relatórios PDF 1.4, feeds iCalendar RFC 5545 (`VEVENT`/`VTODO`), SMTP + Caixa de Saída local, Scheduler interno de rotinas fiscais/SLA, Web Push RFC 8030/8291 (VAPID) e Blueprint de deploy gratuito no Render (`render.yaml`).
+- **Segurança**: Senhas `scrypt`, 2FA TOTP RFC 6238 com QR Code local, JWT HS256 (15 min) + Refresh Token rotativo (7 dias) com gestão de sessões, `helmet`, `express-rate-limit`, filtro de uploads Multer, criptografia `AES-256-GCM` em repouso (`totp_secret`, `smtp_pass`, `whatsapp_api_key` e `whatsapp_access_token`) e `audit_logs` imutável via triggers SQLite.
+- **Comunicação & Subsistemas Nativos**: Relatórios PDF 1.4, feeds iCalendar RFC 5545 (`VEVENT`/`VTODO`), **SMTP com Wizard Gmail + anexos PDF**, **WhatsApp plugável (Evolution API v2 / Meta Cloud API / `wa.me`) com proteção anti-ban** (proibido em lote nos Comunicados; cadência 4–8s e máx. 10/lote na Caixa de Entrada), Scheduler interno de rotinas fiscais/SLA, Web Push RFC 8030/8291 (VAPID) e Blueprint de deploy gratuito no Render (`render.yaml`).
 
 ## Documentação Completa
 

@@ -156,8 +156,13 @@ Abra um terminal PowerShell na raiz do projeto (`c:\Users\diogo\Desktop\remix-co
   - Vá em **Formulários Nativos**, copie o link público `/f/<slug>` de um formulário ativo e abra em **aba anônima**.
   - Preencha e envie o formulário sem estar logado.
   - Volte ao painel interno, abra a submissão recebida e clique em **Converter em Solicitação**.
-- [ ] **Central de Comunicação (Templates & Outbox)**:
-  - Vá em **Comunicação**, crie/edite um template com variáveis (`{{nome_cliente}}`), faça um envio em lote e confira os e-mails gravados na **Caixa de Saída (Outbox)** (caso SMTP não esteja configurado no `.env`).
+- [ ] **Configurações do Escritório (SMTP Gmail + WhatsApp Anti-Ban)**:
+  - Como **Admin/Gestor**, acesse **Gestão & Configurações → Configurações do Escritório** (`/configuracoes`).
+  - Na aba **E-mail & SMTP (Gmail)**, clique no preset **Gmail / Google**, configure a Senha de App (16 letras) e clique em **Testar Conexão & Enviar E-mail**.
+  - Na aba **WhatsApp (Evolution / Meta)**, configure **Evolution API**, salve e clique em **Enviar Mensagem de Teste** com **Anexar PDF de teste** marcado.
+- [ ] **Comunicados (`/comunicacao` — Ação Diária & Anti-Ban)**:
+  - No modo **Em Lote**, confirme que apenas **E-mail** é permitido (WhatsApp bloqueado em lote por proteção anti-ban) e dispare um lote de teste.
+  - No modo **Individual**, envie um comunicado por **WhatsApp** (ou **Ambos**) e confira o registro na Caixa de Saída com badges de canal e anexo.
 - [ ] **Central de Notificações**:
   - Abra o **Hub de Notificações**, filtre por não lidas, teste **Marcar todas como lidas**, arquivar e configurar **Preferências / Horário de Silêncio**.
 

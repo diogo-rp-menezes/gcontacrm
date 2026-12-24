@@ -429,8 +429,8 @@ const fullHtml = `<!DOCTYPE html>
       <div class="cover-badge">Enterprise Suite • Manual Oficial & Roteiro de Homologação</div>
       <h1>ContaCRM<br />Manual do Usuário e Roteiro de Validação</h1>
       <p class="subtitle">
-        Guia prático orientado a rotinas reais de escritórios contábeis — cobrindo Governança, Fechamento Fiscal & DP,
-        Modelos de PDF, Caixa de Entrada em Lote, Atendimento WebRTC, Mobile PWA e Portal do Cliente.
+        Guia prático orientado a rotinas reais de escritórios contábeis — cobrindo Governança, Gmail/WhatsApp Anti-Ban,
+        Fechamento Fiscal & DP, Modelos de PDF, Caixa de Entrada em Lote, Atendimento WebRTC, Mobile PWA e Portal do Cliente.
       </p>
       <div class="cover-toc">
         <div class="cover-toc-title">Estrutura do Manual (8 Cenários Reais)</div>
@@ -445,7 +445,7 @@ const fullHtml = `<!DOCTYPE html>
     </div>
     <div class="cover-footer">
       <span>ContaCRM — Gestão Contábil & Portal do Cliente</span>
-      <span>Edição Dezembro/2026 • Branch feat/fiscal-agenda-smart-inbox</span>
+      <span>Edição Dezembro/2026 • Produção & Homologação (main)</span>
     </div>
   </div>
   ${chaptersHtml}

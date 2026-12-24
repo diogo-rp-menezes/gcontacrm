@@ -64,7 +64,8 @@ Alterne o perfil para **Carlos Lima** (`carlos@escritorio.com` — Analista Fisc
   - **Resultado esperado**: a tarefa já nasce concluída e publicada no Cofre do cliente.
 - [ ] Clique em qualquer dia com vencimento no **Calendário** → no card lateral direito, clique em **Executar / Baixar** (ou **Anexar & Enviar**):
   - Se for rotina `100% Interno`: anexe um recibo opcional (fica privado à equipe) e conclua.
-  - Se for `Guia de Imposto`: informe o **Valor da Guia (R$)**, anexe o PDF e clique em **Anexar, Baixar & Publicar**.
+  - Se for `Guia de Imposto`: informe o **Valor da Guia (R$)**, anexe o PDF, opcionalmente marque os checkboxes **`Enviar por E-mail`** e/ou **`Enviar por WhatsApp`** (este último já vem pré-marcado com a badge **`Preferência do cliente`** se ativado no cadastro do cliente!) e clique em **Anexar, Baixar & Publicar**.
+  - **Resultado esperado**: além de publicar no Portal e no Cofre, o cliente recebe o PDF real em anexo no E-mail e/ou WhatsApp marcados.
   - Clique novamente na guia já publicada e teste o fluxo de **Retificação** (substituir arquivo/valor e notificar o cliente).
 - [ ] Clique em **`Sincronizar Mês`** no topo:
   - **Resultado esperado**: o banner verde exibe números reais (zero `undefined`) e **nenhuma** rotina que você acabou de concluir é reaberta ou duplicada.
@@ -81,6 +82,7 @@ Acesse **Operação Diária → Caixa de Entrada** (`/caixa-entrada`).
   - Se algum cliente não tiver sido encontrado (ex.: empresa ainda não cadastrada), selecione o cliente no dropdown inline da linha.
 - [ ] **Teste Anti-Duplicidade SHA-256**: suba **exatamente o mesmo PDF** novamente.
   - **Resultado esperado**: o arquivo entra marcado com o alerta vermelho **`Duplicata SHA-256`** na aba `Duplicatas SHA-256`, impedindo envio dobrado por acidente.
+- [ ] **Opcional (Envio Externo com PDF Anexo)**: na barra superior, se desejar disparar também por E-mail ou WhatsApp ao aprovar, marque os checkboxes **`E-mail`** e/ou **`WhatsApp`** *(proteção anti-ban: com WhatsApp marcado, o lote aceita no máximo 10 arquivos por vez e aplica pausa aleatória de 4 a 8 segundos entre envios)*.
 - [ ] Clique em **Selecionar prontos** e depois em **`Aprovar & Enviar (N)`**:
   - **Resultado esperado em uma única transação**:
     1. Os arquivos vão para a aba `Aprovados`.

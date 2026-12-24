@@ -49,6 +49,15 @@ Este documento registra a **memória evolutiva do ContaCRM** (*O que era → Por
     - **Cofre do Cliente** abrindo direto nas Pastas do Cofre; **Portal do Cliente** unificado com *Impostos & Guias* (`Baixar PDF`, `Marcar Pago`, `Comprovante`) e *Documentos Entregues*.
     - **Tela Inicial e Visualização da Agenda parametrizáveis** por colaborador em *Equipe e CRC* (padrão automático: Analista → Agenda Fiscal/Calendário; Gestor → Painel Operacional/Matriz).
 
+### Marco 4 — Comunicados × Configurações, Wizard Gmail e WhatsApp Anti-Ban (24/12/2026)
+- **O que era**: A tela `Comunicação e Agenda` (`/comunicacao`) misturava ação diária (disparo de comunicados) com configurações administrativas (SMTP, pastas, iCal, diagnóstico e botão *Restaurar Dados* visível até para analistas), não possuía assistente de configuração para Gmail nem integração real com WhatsApp para clientes que preferem receber guias diretamente no aplicativo.
+- **Por que mudou**: Necessidade de separar claramente **ação diária** de **configuração de gestão**, facilitar a ativação do SMTP Gmail com teste em 1 clique e viabilizar entregas pontuais com PDF anexo via WhatsApp sem expor o número do escritório a bloqueios por disparo em massa.
+- **O que virou**:
+  - **Separação completa**: **`Comunicados`** (`/comunicacao`, 100% ação diária) + **`Configurações do Escritório`** (`/configuracoes`, restrito a `admin`/`manager`, com 4 abas: *E-mail & SMTP*, *WhatsApp*, *Modelos de Mensagem* e *Escritório, Pastas & Sistema*).
+  - **SMTP / Gmail com Wizard + Anexos**: presets 1 clique (Gmail, Outlook/365, SMTP próprio), guia visual de 3 passos para Senha de App do Gmail (remoção automática de espaços), envio de PDFs em anexo e endpoint de teste real (`POST /office/smtp/test`).
+  - **WhatsApp Plugável (Evolution API v2 + Meta Cloud API + `wa.me`)**: envio de texto e **PDFs em anexo** (`POST /office/whatsapp/test`), ativável por **checkbox opt-in** na execução de obrigações e na Caixa de Entrada Inteligente.
+  - **Proteções Anti-Ban + Preferência do Cliente**: bloqueio de WhatsApp em massa no modo *Em Lote* de Comunicados (UI + HTTP `422`), teto de **10 documentos/lote** + **cadência aleatória de 4–8s** na Caixa de Entrada com WhatsApp ativo, e flag **`notify_whatsapp_guides`** no cadastro do cliente para pré-selecionar o checkbox apenas para clientes que preferem receber guias no WhatsApp.
+
 ---
 
 ## 2. Dívidas Técnicas Remanescentes (Estado Real Atual)

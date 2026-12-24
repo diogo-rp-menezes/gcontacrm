@@ -10,7 +10,7 @@ Bem-vindo à base documental técnica, funcional, arquitetural e histórica do *
   - Guia prático em 4 jornadas (**Gestor**, **Fechamento Fiscal & DP**, **Atendimento/Cofre/Mobile PWA** e **Portal do Cliente/Segurança**) com **8 cenários reais** passo a passo e checkboxes para aprender e homologar todo o sistema.
 
 1. **[01 — Documentação Técnica e Arquitetural](./01-DOCUMENTACAO-TECNICA.md)**
-   - Arquitetura Full-Stack TypeScript (`Express 4` + `React 19` + `Vite 8` + `better-sqlite3` WAL + `ws`), modelo de dados (**38 tabelas SQLite**), segurança (Scrypt, JWT, TOTP RFC 6238, AES-256-GCM, RBAC e Multi-Tenant), protocolo tempo real (`/ws` + WebRTC), motores nativos (PDF 1.4, `pdfjs-dist`, iCalendar RFC 5545, SMTP/Outbox, Scheduler, Web Push VAPID) e catálogo de endpoints REST (`/api/v1`).
+   - Arquitetura Full-Stack TypeScript (`Express 4` + `React 19` + `Vite 8` + `better-sqlite3` WAL + `ws`), modelo de dados (**38 tabelas SQLite**), segurança (Scrypt, JWT, TOTP RFC 6238, AES-256-GCM, RBAC e Multi-Tenant), protocolo tempo real (`/ws` + WebRTC), motores nativos (PDF 1.4, `pdfjs-dist`, iCalendar RFC 5545, SMTP/Gmail com anexos, WhatsApp Evolution/Meta Cloud com guardrails anti-ban, Scheduler, Web Push VAPID) e catálogo de endpoints REST (`/api/v1`).
 2. **[02 — Documentação Funcional e Regras de Negócio](./02-DOCUMENTACAO-FUNCIONAL.md)**
    - Perfis de acesso, tela inicial parametrizável por colaborador, mapa completo dos módulos do escritório (agrupados em **Operação Diária**, **Comunicação** e **Gestão & Configurações**), **Portal do Cliente unificado** (sem poluição interna), rotas públicas (`/s/:token` e `/f/:slug`) e algoritmos críticos de domínio.
 3. **[03 — Evolução Histórica, Análise Crítica e Roadmap](./03-ANALISE-CRITICA-E-MELHORIAS.md)**
@@ -41,7 +41,8 @@ Documentos antigos que não refletem mais o estado atual do código são preserv
 | **Persistência** | SQLite local (`data/contacrm.db`, **38 tabelas**) + Storage plugável (`local` ou S3/R2/MinIO SigV4) |
 | **Leitura de PDFs** | `pdfjs-dist` (Mozilla, JS puro, suporte completo a CID/ToUnicode) + anti-duplicidade **SHA-256** + matcher fiscal puro |
 | **Autenticação & Segurança** | `scrypt` + 2FA TOTP RFC 6238 + JWT 15 min + Refresh rotativo 7d + `AES-256-GCM` em repouso + `audit_logs` imutável + RBAC estrito |
-| **Hospedagem Demo** | Blueprint `render.yaml` pronto para Render Free com `DEMO_AUTO_SEED=true` |
+| **Comunicação Externa** | SMTP/Gmail (Wizard 3 passos + anexos PDF) + WhatsApp plugável (**Evolution API v2** / **Meta Cloud API** / `wa.me`) com proteção anti-ban |
+| **Hospedagem Demo** | Blueprint `render.yaml` pronto para Render Free com `DEMO_AUTO_SEED=true` e suporte a **Secret Files (`.env`)** |
 
 ---
 

@@ -56,7 +56,7 @@ Alterne para **Padaria Pão Quente** (`contato@paoquente.com`) e verifique cada 
 | `Alt + C` | Vai para **Carteira de Clientes** *(escritório)* |
 | `Alt + A` | Vai para **Agenda Fiscal** *(escritório)* |
 | `Alt + O` | Vai para **Cofre de Documentos** |
-| `Alt + G` | Vai para **Comunicação e Agenda** *(escritório)* |
+| `Alt + G` | Vai para **Comunicados** *(escritório)* |
 | `Alt + F` / `Esc` | Entra ou sai do **Modo Foco** (oculta barra lateral e topo em Solicitações e Cofre) |
 
 ### Glossário Rápido
@@ -75,3 +75,7 @@ Alterne para **Padaria Pão Quente** (`contato@paoquente.com`) e verifique cada 
    - Por segurança (RBAC), analistas sem *Acesso amplo* visualizam apenas o próprio departamento. Alterne para **Admin / Gerente** para gerenciar todos os departamentos.
 4. **"Se eu clicar em `Sincronizar Mês` de novo, perco o que já baixei?"**
    - Não. A operação usa `INSERT OR IGNORE` e preserva 100% das rotinas concluídas, publicadas e pagas.
+5. **"Por que o modo Em Lote de Comunicados não permite WhatsApp e a Caixa de Entrada limita a 10 itens com WhatsApp?"**
+   - É uma proteção **anti-ban** para proteger o número de WhatsApp do escritório contra bloqueios por disparo em massa. Para envios em massa use **E-mail**; para **WhatsApp**, use disparos individuais ou lotes de até 10 documentos na Caixa de Entrada (com pausa automática de 4–8 segundos entre mensagens).
+6. **"Deu erro `401 Authorization Required` do Nginx ao testar a Evolution API no Render"**
+   - Quando a Evolution API está atrás de um Proxy Nginx + Cloudflare Tunnel, informe no campo **Global / Instance API Key** a **Global API Key** configurada no Nginx (em vez do token individual da instância).

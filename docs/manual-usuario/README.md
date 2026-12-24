@@ -63,7 +63,7 @@ flowchart TD
 
 Use este painel para acompanhar o progresso da sua validação ponta a ponta:
 
-- [ ] **Cenário 1** — Setup do Escritório, Equipe, CRC e Tela Inicial Parametrizável → [Guia 01](./01-JORNADA-GESTOR-CONFIGURACAO-E-CARTEIRA.md#cenário-1--setup-do-escritório-equipe-crc-e-tela-inicial-parametrizável)
+- [ ] **Cenário 1** — Setup do Escritório, Equipe/CRC, Tela Inicial e Configurações de E-mail (Gmail) & WhatsApp → [Guia 01](./01-JORNADA-GESTOR-CONFIGURACAO-E-CARTEIRA.md#cenário-1--setup-do-escritório-equipe-crc-e-tela-inicial-parametrizável)
 - [ ] **Cenário 2** — Entrada de Novo Cliente (CNPJ/Alfanumérico, QSA, CSV, Saúde 360° e Onboarding) → [Guia 01](./01-JORNADA-GESTOR-CONFIGURACAO-E-CARTEIRA.md#cenário-2--entrada-de-novo-cliente-cadastro-carteira-e-onboarding)
 - [ ] **Cenário 3** — Regras Fiscais (3 Níveis) e Modelos de Documentos com PDF Real → [Guia 02](./02-JORNADA-FECHAMENTO-FISCAL-E-DP.md#cenário-3--regras-fiscais-e-modelos-de-documentos-com-pdf-real)
 - [ ] **Cenário 4** — Rotina Diária do Analista na Agenda Fiscal (`due_month`, `Sincronizar Mês`, Tarefa Única e Retificação) → [Guia 02](./02-JORNADA-FECHAMENTO-FISCAL-E-DP.md#cenário-4--rotina-diária-do-analista-na-agenda-fiscal)
