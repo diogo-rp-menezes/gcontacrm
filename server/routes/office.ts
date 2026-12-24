@@ -20,7 +20,9 @@ import {
   syncObligationsForClients,
   writeAuditLog,
 } from '../db';
-import { singleSafeUpload } from '../upload';
+import { multiSafeUpload, singleSafeUpload } from '../upload';
+import { computeSha256Hex, extractDocumentText } from '../pdfExtractor';
+import { matchDocumentToObligation } from '../../src/lib/documentMatcher';
 import {
   buildFiscalCalendarIcs,
   buildTasksCsv,
@@ -82,6 +84,8 @@ import type {
   Department,
   DepartmentOverview,
   DocumentCategory,
+  DocumentModel,
+  DocumentModelKind,
   DocumentPendency,
   DocumentPendencyStatus,
   DocumentReviewStatus,
@@ -103,6 +107,8 @@ import type {
   ReminderChannel,
   RequestPriority,
   RequestStatus,
+  SmartInboxItem,
+  SmartInboxStatus,
   TaxRegime,
 } from '../../src/types/crm';
 
@@ -4995,3 +5001,934 @@ officeRouter.get('/client-dashboard', requireAuth, (req: AuthedRequest, res) => 
 
   res.json(payload);
 });
+
+/* ---- DOCUMENT MODELS & SMART INBOX (FASE 2 — OFFICE ONLY) ---- */
+
+function normalizeDocModelKind(raw: unknown): DocumentModelKind {
+  if (raw === 'payroll_doc' || raw === 'accounting_report' || raw === 'other') return raw;
+  return 'tax_guide';
+}
+
+function mapDocumentModelRow(r: Record<string, unknown>): DocumentModel {
+  let keywords: string[] = [];
+  try {
+    const parsed = JSON.parse(String(r.identifier_keywords_json || '[]'));
+    if (Array.isArray(parsed)) keywords = parsed.map(String).filter(Boolean);
+  } catch {
+    keywords = [];
+  }
+  return {
+    id: String(r.id),
+    code: String(r.code),
+    name: String(r.name),
+    doc_kind: normalizeDocModelKind(r.doc_kind),
+    department_id: r.department_id ? String(r.department_id) : null,
+    department_name: r.department_name ? String(r.department_name) : null,
+    linked_template_id: r.linked_template_id ? String(r.linked_template_id) : null,
+    linked_template_code: r.linked_template_code ? String(r.linked_template_code) : null,
+    linked_template_name: r.linked_template_name ? String(r.linked_template_name) : null,
+    vault_folder_name: r.vault_folder_name ? String(r.vault_folder_name) : null,
+    identifier_keywords: keywords,
+    cnpj_regex: r.cnpj_regex ? String(r.cnpj_regex) : null,
+    competence_regex: r.competence_regex ? String(r.competence_regex) : null,
+    due_date_regex: r.due_date_regex ? String(r.due_date_regex) : null,
+    amount_regex: r.amount_regex ? String(r.amount_regex) : null,
+    auto_publish_on_high_confidence: Boolean(r.auto_publish_on_high_confidence),
+    active: Boolean(r.active),
+    created_at: String(r.created_at),
+    updated_at: String(r.updated_at || r.created_at),
+  };
+}
+
+const DOCUMENT_MODEL_QUERY = `
+  SELECT m.*,
+         d.name as department_name,
+         t.code as linked_template_code,
+         t.name as linked_template_name
+  FROM document_models m
+  LEFT JOIN departments d ON d.id = m.department_id
+  LEFT JOIN obligation_templates t ON t.id = m.linked_template_id
+`;
+
+const SMART_INBOX_QUERY = `
+  SELECT s.*,
+         m.code as matched_model_code,
+         m.name as matched_model_name,
+         m.doc_kind as matched_model_kind,
+         COALESCE(NULLIF(c.trade_name, ''), c.legal_name) as matched_client_name,
+         t.code as matched_obligation_code,
+         o.status as matched_obligation_status,
+         o.published_to_client_at as matched_obligation_published_at
+  FROM smart_inbox_items s
+  LEFT JOIN document_models m ON m.id = s.matched_model_id
+  LEFT JOIN clients c ON c.id = s.matched_client_id
+  LEFT JOIN client_obligations o ON o.id = s.matched_obligation_id
+  LEFT JOIN obligation_templates t ON t.id = o.template_id
+`;
+
+function mapSmartInboxRow(r: Record<string, unknown>): SmartInboxItem {
+  let signals: string[] = [];
+  try {
+    const parsed = JSON.parse(String(r.signals_json || '[]'));
+    if (Array.isArray(parsed)) signals = parsed.map(String);
+  } catch {
+    signals = [];
+  }
+  const rawStatus = String(r.status || 'pending_review');
+  const status: SmartInboxStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' || rawStatus === 'duplicate'
+      ? rawStatus
+      : 'pending_review';
+  return {
+    id: String(r.id),
+    batch_id: String(r.batch_id),
+    original_filename: String(r.original_filename),
+    mime_type: String(r.mime_type || 'application/octet-stream'),
+    size: Number(r.size || 0),
+    storage_name: String(r.storage_name),
+    file_sha256: String(r.file_sha256),
+    extracted_text_preview: String(r.extracted_text_preview || ''),
+    matched_model_id: r.matched_model_id ? String(r.matched_model_id) : null,
+    matched_model_code: r.matched_model_code ? String(r.matched_model_code) : null,
+    matched_model_name: r.matched_model_name ? String(r.matched_model_name) : null,
+    matched_model_kind: r.matched_model_kind ? normalizeDocModelKind(r.matched_model_kind) : null,
+    matched_client_id: r.matched_client_id ? String(r.matched_client_id) : null,
+    matched_client_name: r.matched_client_name ? String(r.matched_client_name) : null,
+    matched_obligation_id: r.matched_obligation_id ? String(r.matched_obligation_id) : null,
+    matched_obligation_code: r.matched_obligation_code ? String(r.matched_obligation_code) : null,
+    matched_obligation_status: r.matched_obligation_status ? String(r.matched_obligation_status) : null,
+    is_rectification: Boolean(r.matched_obligation_published_at || r.matched_obligation_status === 'done'),
+    extracted_cnpj: r.extracted_cnpj ? String(r.extracted_cnpj) : null,
+    extracted_competence: r.extracted_competence ? String(r.extracted_competence) : null,
+    extracted_due_date: r.extracted_due_date ? String(r.extracted_due_date) : null,
+    extracted_amount_cents:
+      r.extracted_amount_cents !== null && r.extracted_amount_cents !== undefined
+        ? Number(r.extracted_amount_cents)
+        : null,
+    confidence_score: Number(r.confidence_score || 0),
+    signals,
+    status,
+    review_note: r.review_note ? String(r.review_note) : null,
+    uploaded_by: String(r.uploaded_by),
+    uploaded_by_name: String(r.uploaded_by_name),
+    created_at: String(r.created_at),
+    processed_at: r.processed_at ? String(r.processed_at) : null,
+    processed_by: r.processed_by ? String(r.processed_by) : null,
+  };
+}
+
+function loadMatcherContext(auth: NonNullable<AuthedRequest['auth']>) {
+  const scope = getAccessibleClientsScope(auth);
+  const models = (
+    db.prepare(`${DOCUMENT_MODEL_QUERY} WHERE m.active = 1`).all() as Record<string, unknown>[]
+  ).map(mapDocumentModelRow);
+
+  const clientRows = db
+    .prepare(`SELECT id, document, legal_name, trade_name FROM clients WHERE status = 'active'`)
+    .all() as { id: string; document: string; legal_name: string; trade_name: string | null }[];
+  const clients = clientRows.filter((c) => canAccessClient(auth, c.id));
+
+  const obRows = db
+    .prepare(
+      `SELECT o.id, o.client_id, o.template_id, t.code, o.competence, o.due_date, o.status, o.published_to_client_at
+       FROM client_obligations o
+       JOIN obligation_templates t ON t.id = o.template_id
+       ORDER BY o.due_date DESC`,
+    )
+    .all() as {
+      id: string;
+      client_id: string;
+      template_id: string;
+      code: string;
+      competence: string;
+      due_date: string;
+      status: string;
+      published_to_client_at: string | null;
+    }[];
+  const obligations = obRows.filter((o) => canAccessClient(auth, o.client_id));
+
+  return { models, clients, obligations };
+}
+
+officeRouter.get(
+  '/document-models',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (_req: AuthedRequest, res) => {
+    const rows = db
+      .prepare(`${DOCUMENT_MODEL_QUERY} ORDER BY m.code ASC`)
+      .all() as Record<string, unknown>[];
+    res.json({ data: rows.map(mapDocumentModelRow) });
+  },
+);
+
+officeRouter.post(
+  '/document-models',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const name = String(req.body?.name || '').trim();
+    const docKind = normalizeDocModelKind(req.body?.doc_kind);
+    const departmentId = req.body?.department_id ? String(req.body.department_id) : null;
+    const linkedTemplateId = req.body?.linked_template_id ? String(req.body.linked_template_id) : null;
+    const vaultFolderName = req.body?.vault_folder_name
+      ? String(req.body.vault_folder_name).trim() || null
+      : null;
+    const rawKeywords = req.body?.identifier_keywords;
+    const keywords: string[] = Array.isArray(rawKeywords)
+      ? rawKeywords.map(String).map((s) => s.trim()).filter(Boolean)
+      : typeof rawKeywords === 'string'
+        ? rawKeywords.split(',').map((s) => s.trim()).filter(Boolean)
+        : [code];
+    const cnpjRegex = req.body?.cnpj_regex ? String(req.body.cnpj_regex).trim() || null : null;
+    const competenceRegex = req.body?.competence_regex
+      ? String(req.body.competence_regex).trim() || null
+      : null;
+    const dueDateRegex = req.body?.due_date_regex ? String(req.body.due_date_regex).trim() || null : null;
+    const amountRegex = req.body?.amount_regex ? String(req.body.amount_regex).trim() || null : null;
+    const autoPublish = req.body?.auto_publish_on_high_confidence ? 1 : 0;
+
+    if (!code || !name) {
+      sendProblem(res, 422, 'Dados incompletos', 'Informe o código e o nome do modelo de documento.');
+      return;
+    }
+
+    const exists = db.prepare(`SELECT id FROM document_models WHERE code = ?`).get(code);
+    if (exists) {
+      sendProblem(res, 409, 'Código duplicado', 'Já existe um modelo de documento com este código.');
+      return;
+    }
+
+    const id = newId();
+    const iso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO document_models (
+         id, code, name, doc_kind, department_id, linked_template_id, vault_folder_name,
+         identifier_keywords_json, cnpj_regex, competence_regex, due_date_regex, amount_regex,
+         auto_publish_on_high_confidence, active, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    ).run(
+      id,
+      code,
+      name,
+      docKind,
+      departmentId,
+      linkedTemplateId,
+      vaultFolderName,
+      JSON.stringify(keywords),
+      cnpjRegex,
+      competenceRegex,
+      dueDateRegex,
+      amountRegex,
+      autoPublish,
+      iso,
+      iso,
+    );
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'document_model.created',
+      entityType: 'document_model',
+      entityId: id,
+      after: { code, name, doc_kind: docKind, linked_template_id: linkedTemplateId },
+    });
+
+    const row = db
+      .prepare(`${DOCUMENT_MODEL_QUERY} WHERE m.id = ?`)
+      .get(id) as Record<string, unknown>;
+    res.status(201).json(mapDocumentModelRow(row));
+  },
+);
+
+officeRouter.put(
+  '/document-models/:id',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const modelId = req.params.id;
+    const currentRow = db
+      .prepare(`${DOCUMENT_MODEL_QUERY} WHERE m.id = ?`)
+      .get(modelId) as Record<string, unknown> | undefined;
+    if (!currentRow) {
+      sendProblem(res, 404, 'Não encontrado', 'Modelo de documento não localizado.');
+      return;
+    }
+
+    const cur = mapDocumentModelRow(currentRow);
+    const code = req.body?.code ? String(req.body.code).trim().toUpperCase() : cur.code;
+    const name = req.body?.name ? String(req.body.name).trim() : cur.name;
+    const docKind = req.body?.doc_kind !== undefined ? normalizeDocModelKind(req.body.doc_kind) : cur.doc_kind;
+    const departmentId =
+      req.body?.department_id !== undefined
+        ? req.body.department_id
+          ? String(req.body.department_id)
+          : null
+        : cur.department_id;
+    const linkedTemplateId =
+      req.body?.linked_template_id !== undefined
+        ? req.body.linked_template_id
+          ? String(req.body.linked_template_id)
+          : null
+        : cur.linked_template_id;
+    const vaultFolderName =
+      req.body?.vault_folder_name !== undefined
+        ? req.body.vault_folder_name
+          ? String(req.body.vault_folder_name).trim()
+          : null
+        : cur.vault_folder_name;
+    const rawKeywords = req.body?.identifier_keywords;
+    const keywords =
+      rawKeywords !== undefined
+        ? Array.isArray(rawKeywords)
+          ? rawKeywords.map(String).map((s) => s.trim()).filter(Boolean)
+          : String(rawKeywords).split(',').map((s) => s.trim()).filter(Boolean)
+        : cur.identifier_keywords;
+    const cnpjRegex = req.body?.cnpj_regex !== undefined ? String(req.body.cnpj_regex || '').trim() || null : cur.cnpj_regex;
+    const competenceRegex =
+      req.body?.competence_regex !== undefined ? String(req.body.competence_regex || '').trim() || null : cur.competence_regex;
+    const dueDateRegex =
+      req.body?.due_date_regex !== undefined ? String(req.body.due_date_regex || '').trim() || null : cur.due_date_regex;
+    const amountRegex =
+      req.body?.amount_regex !== undefined ? String(req.body.amount_regex || '').trim() || null : cur.amount_regex;
+    const autoPublish =
+      req.body?.auto_publish_on_high_confidence !== undefined
+        ? req.body.auto_publish_on_high_confidence
+          ? 1
+          : 0
+        : cur.auto_publish_on_high_confidence
+          ? 1
+          : 0;
+    const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : cur.active ? 1 : 0;
+    const iso = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE document_models
+       SET code = ?, name = ?, doc_kind = ?, department_id = ?, linked_template_id = ?,
+           vault_folder_name = ?, identifier_keywords_json = ?, cnpj_regex = ?,
+           competence_regex = ?, due_date_regex = ?, amount_regex = ?,
+           auto_publish_on_high_confidence = ?, active = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      code,
+      name,
+      docKind,
+      departmentId,
+      linkedTemplateId,
+      vaultFolderName,
+      JSON.stringify(keywords),
+      cnpjRegex,
+      competenceRegex,
+      dueDateRegex,
+      amountRegex,
+      autoPublish,
+      active,
+      iso,
+      modelId,
+    );
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'document_model.updated',
+      entityType: 'document_model',
+      entityId: modelId,
+      after: { code, name, doc_kind: docKind, active: Boolean(active) },
+    });
+
+    const updated = db
+      .prepare(`${DOCUMENT_MODEL_QUERY} WHERE m.id = ?`)
+      .get(modelId) as Record<string, unknown>;
+    res.json(mapDocumentModelRow(updated));
+  },
+);
+
+officeRouter.delete(
+  '/document-models/:id',
+  requireAuth,
+  requireRoles('admin', 'manager'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const modelId = req.params.id;
+    const cur = db.prepare(`SELECT code, name FROM document_models WHERE id = ?`).get(modelId) as
+      | { code: string; name: string }
+      | undefined;
+    if (!cur) {
+      sendProblem(res, 404, 'Não encontrado', 'Modelo de documento não localizado.');
+      return;
+    }
+    db.prepare(`DELETE FROM document_models WHERE id = ?`).run(modelId);
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'document_model.deleted',
+      entityType: 'document_model',
+      entityId: modelId,
+      before: cur,
+    });
+    res.status(204).end();
+  },
+);
+
+officeRouter.post(
+  '/document-models/test-extract',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  singleSafeUpload('file'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const file = req.file;
+    if (!file) {
+      sendProblem(res, 422, 'Arquivo obrigatório', 'Envie um arquivo de exemplo para testar a extração.');
+      return;
+    }
+    const buf = file.buffer || Buffer.alloc(0);
+    const sha256 = computeSha256Hex(buf);
+    const extractedText = extractDocumentText(buf, file.originalname, file.mimetype);
+    const { models, clients, obligations } = loadMatcherContext(auth);
+    const match = matchDocumentToObligation({
+      filename: file.originalname,
+      extractedText,
+      models,
+      clients,
+      obligations,
+    });
+    const matchedClient = match.matched_client_id
+      ? clients.find((c) => c.id === match.matched_client_id) || null
+      : null;
+
+    res.json({
+      filename: file.originalname,
+      file_sha256: sha256,
+      extracted_text_preview: extractedText.slice(0, 500),
+      ...match,
+      matched_client_name: matchedClient ? matchedClient.trade_name || matchedClient.legal_name : null,
+    });
+  },
+);
+
+officeRouter.get(
+  '/smart-inbox',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const statusFilter = req.query.status ? String(req.query.status) : '';
+    const rows = (
+      statusFilter
+        ? db
+            .prepare(`${SMART_INBOX_QUERY} WHERE s.status = ? ORDER BY s.created_at DESC LIMIT 200`)
+            .all(statusFilter)
+        : db.prepare(`${SMART_INBOX_QUERY} ORDER BY s.created_at DESC LIMIT 200`).all()
+    ) as Record<string, unknown>[];
+
+    res.json({ data: rows.map(mapSmartInboxRow) });
+  },
+);
+
+officeRouter.post(
+  '/smart-inbox/upload',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  multiSafeUpload('files', 30),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const files = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
+    if (files.length === 0) {
+      sendProblem(res, 422, 'Arquivos obrigatórios', 'Selecione ao menos um arquivo para a Caixa de Entrada.');
+      return;
+    }
+
+    const batchId = newId();
+    const iso = new Date().toISOString();
+    const { models, clients, obligations } = loadMatcherContext(auth);
+    const createdIds: string[] = [];
+
+    const tx = db.transaction(() => {
+      for (const file of files) {
+        const buf = file.buffer || Buffer.alloc(0);
+        const sha256 = computeSha256Hex(buf);
+        const existingDup = db
+          .prepare(
+            `SELECT id, original_filename FROM smart_inbox_items
+             WHERE file_sha256 = ? AND status IN ('pending_review', 'approved') LIMIT 1`,
+          )
+          .get(sha256) as { id: string; original_filename: string } | undefined;
+
+        const extractedText = extractDocumentText(buf, file.originalname, file.mimetype);
+        const match = matchDocumentToObligation({
+          filename: file.originalname,
+          extractedText,
+          models,
+          clients,
+          obligations,
+        });
+
+        const signals = [...match.signals];
+        let initialStatus: SmartInboxStatus = 'pending_review';
+        if (existingDup) {
+          initialStatus = 'duplicate';
+          signals.unshift(`Duplicata SHA-256 detectada (igual a ${existingDup.original_filename})`);
+        }
+
+        const itemId = newId();
+        db.prepare(
+          `INSERT INTO smart_inbox_items (
+             id, batch_id, original_filename, mime_type, size, storage_name, file_sha256,
+             extracted_text_preview, matched_model_id, matched_client_id, matched_obligation_id,
+             extracted_cnpj, extracted_competence, extracted_due_date, extracted_amount_cents,
+             confidence_score, signals_json, status, uploaded_by, uploaded_by_name, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          itemId,
+          batchId,
+          file.originalname,
+          file.mimetype || 'application/octet-stream',
+          file.size || buf.length,
+          file.filename,
+          sha256,
+          extractedText.slice(0, 600),
+          match.matched_model_id,
+          match.matched_client_id,
+          match.matched_obligation_id,
+          match.extracted_cnpj,
+          match.extracted_competence,
+          match.extracted_due_date,
+          match.extracted_amount_cents,
+          match.confidence_score,
+          JSON.stringify(signals),
+          initialStatus,
+          auth.user_id,
+          auth.name,
+          iso,
+        );
+        createdIds.push(itemId);
+      }
+    });
+
+    tx();
+
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'smart_inbox.batch_uploaded',
+      entityType: 'smart_inbox',
+      entityId: batchId,
+      after: { files_count: createdIds.length },
+    });
+
+    const items = createdIds
+      .map((id) => db.prepare(`${SMART_INBOX_QUERY} WHERE s.id = ?`).get(id) as Record<string, unknown> | undefined)
+      .filter((r): r is Record<string, unknown> => Boolean(r))
+      .map(mapSmartInboxRow);
+
+    res.status(201).json({ batch_id: batchId, count: items.length, data: items });
+  },
+);
+
+officeRouter.patch(
+  '/smart-inbox/:id',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const itemId = req.params.id;
+    const cur = db.prepare(`SELECT * FROM smart_inbox_items WHERE id = ?`).get(itemId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!cur) {
+      sendProblem(res, 404, 'Não encontrado', 'Item da Caixa de Entrada não localizado.');
+      return;
+    }
+
+    const matchedModelId =
+      req.body?.matched_model_id !== undefined
+        ? req.body.matched_model_id
+          ? String(req.body.matched_model_id)
+          : null
+        : cur.matched_model_id
+          ? String(cur.matched_model_id)
+          : null;
+    const matchedClientId =
+      req.body?.matched_client_id !== undefined
+        ? req.body.matched_client_id
+          ? String(req.body.matched_client_id)
+          : null
+        : cur.matched_client_id
+          ? String(cur.matched_client_id)
+          : null;
+    const extractedCompetence =
+      req.body?.extracted_competence !== undefined
+        ? req.body.extracted_competence
+          ? String(req.body.extracted_competence).trim()
+          : null
+        : cur.extracted_competence
+          ? String(cur.extracted_competence)
+          : null;
+    const extractedDueDate =
+      req.body?.extracted_due_date !== undefined
+        ? req.body.extracted_due_date
+          ? String(req.body.extracted_due_date).slice(0, 10)
+          : null
+        : cur.extracted_due_date
+          ? String(cur.extracted_due_date)
+          : null;
+    const extractedAmountCents =
+      req.body?.extracted_amount_cents !== undefined
+        ? req.body.extracted_amount_cents !== null && String(req.body.extracted_amount_cents).trim() !== ''
+          ? Math.max(0, Math.round(Number(req.body.extracted_amount_cents)))
+          : null
+        : cur.extracted_amount_cents !== null && cur.extracted_amount_cents !== undefined
+          ? Number(cur.extracted_amount_cents)
+          : null;
+    let matchedObligationId =
+      req.body?.matched_obligation_id !== undefined
+        ? req.body.matched_obligation_id
+          ? String(req.body.matched_obligation_id)
+          : null
+        : cur.matched_obligation_id
+          ? String(cur.matched_obligation_id)
+          : null;
+
+    // Auto-relink obligation if client/model/competence changed and obligation wasn't explicitly specified
+    if (req.body?.matched_obligation_id === undefined && matchedClientId && matchedModelId) {
+      const modelRow = db
+        .prepare(`SELECT linked_template_id, code FROM document_models WHERE id = ?`)
+        .get(matchedModelId) as { linked_template_id: string | null; code: string } | undefined;
+      if (modelRow) {
+        const obCandidate = (
+          modelRow.linked_template_id
+            ? db
+                .prepare(
+                  `SELECT id FROM client_obligations
+                   WHERE client_id = ? AND template_id = ? AND (? IS NULL OR competence = ?)
+                   ORDER BY CASE WHEN status != 'done' THEN 0 ELSE 1 END, due_date DESC LIMIT 1`,
+                )
+                .get(matchedClientId, modelRow.linked_template_id, extractedCompetence, extractedCompetence)
+            : db
+                .prepare(
+                  `SELECT o.id FROM client_obligations o
+                   JOIN obligation_templates t ON t.id = o.template_id
+                   WHERE o.client_id = ? AND upper(t.code) = upper(?) AND (? IS NULL OR o.competence = ?)
+                   ORDER BY CASE WHEN o.status != 'done' THEN 0 ELSE 1 END, o.due_date DESC LIMIT 1`,
+                )
+                .get(matchedClientId, modelRow.code, extractedCompetence, extractedCompetence)
+        ) as { id: string } | undefined;
+        matchedObligationId = obCandidate?.id || null;
+      }
+    }
+
+    const nextStatus: SmartInboxStatus =
+      req.body?.status === 'pending_review' ||
+      req.body?.status === 'rejected' ||
+      req.body?.status === 'duplicate'
+        ? req.body.status
+        : (cur.status as SmartInboxStatus);
+
+    db.prepare(
+      `UPDATE smart_inbox_items
+       SET matched_model_id = ?, matched_client_id = ?, matched_obligation_id = ?,
+           extracted_competence = ?, extracted_due_date = ?, extracted_amount_cents = ?,
+           status = ?
+       WHERE id = ?`,
+    ).run(
+      matchedModelId,
+      matchedClientId,
+      matchedObligationId,
+      extractedCompetence,
+      extractedDueDate,
+      extractedAmountCents,
+      nextStatus,
+      itemId,
+    );
+
+    const updated = db
+      .prepare(`${SMART_INBOX_QUERY} WHERE s.id = ?`)
+      .get(itemId) as Record<string, unknown>;
+    res.json(mapSmartInboxRow(updated));
+  },
+);
+
+function approveSmartInboxItemTx(
+  auth: NonNullable<AuthedRequest['auth']>,
+  itemId: string,
+  iso: string,
+): { ok: true; item: SmartInboxItem } | { ok: false; reason: string } {
+  const row = db
+    .prepare(`${SMART_INBOX_QUERY} WHERE s.id = ?`)
+    .get(itemId) as Record<string, unknown> | undefined;
+  if (!row) return { ok: false, reason: 'Item não localizado.' };
+  if (row.status === 'approved') return { ok: false, reason: 'Item já aprovado anteriormente.' };
+
+  const clientId = row.matched_client_id ? String(row.matched_client_id) : null;
+  if (!clientId) {
+    return { ok: false, reason: 'Selecione o cliente antes de aprovar este documento.' };
+  }
+  if (!canAccessClient(auth, clientId)) {
+    return { ok: false, reason: 'Sem permissão para publicar documentos para este cliente.' };
+  }
+
+  const modelId = row.matched_model_id ? String(row.matched_model_id) : null;
+  const modelRow = modelId
+    ? (db.prepare(`SELECT * FROM document_models WHERE id = ?`).get(modelId) as Record<string, unknown> | undefined)
+    : undefined;
+  const docKind = modelRow ? normalizeDocModelKind(modelRow.doc_kind) : 'tax_guide';
+  const deliveryMode: ObligationDeliveryMode = docKind === 'tax_guide' ? 'client_tax' : 'client_doc';
+  const competence = row.extracted_competence
+    ? String(row.extracted_competence)
+    : iso.slice(0, 7);
+  const dueDate = row.extracted_due_date
+    ? String(row.extracted_due_date)
+    : iso.slice(0, 10);
+  const amountCents =
+    row.extracted_amount_cents !== null && row.extracted_amount_cents !== undefined
+      ? Number(row.extracted_amount_cents)
+      : null;
+
+  const docCategory: DocumentCategory =
+    docKind === 'payroll_doc' ? 'DP' : docKind === 'accounting_report' ? 'CONTABIL' : 'FISCAL';
+  const folderPath = modelRow?.vault_folder_name
+    ? String(modelRow.vault_folder_name)
+    : deliveryMode === 'client_tax'
+      ? `Fiscal / Guias ${modelRow?.code || 'Impostos'}`
+      : `Documentos / ${modelRow?.code || 'Entregas'}`;
+
+  const folderId = ensureClientVaultFolder(
+    clientId,
+    folderPath,
+    auth.user_id,
+    auth.name,
+    true,
+    docCategory,
+  );
+
+  // 1. Insert approved document into Client Vault (never pollutes Triage queue)
+  const docId = newId();
+  db.prepare(
+    `INSERT INTO documents (
+       id, client_id, parent_folder_id, name, mime_type, size, is_folder, client_visible,
+       review_status, review_note, reviewed_by, reviewed_by_name, reviewed_at,
+       category, competence, storage_name, uploaded_by, uploaded_by_name, modified_at
+     ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 'APPROVED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    docId,
+    clientId,
+    folderId,
+    String(row.original_filename),
+    String(row.mime_type || 'application/octet-stream'),
+    Number(row.size || 0),
+    'Publicado automaticamente via Caixa de Entrada Inteligente.',
+    auth.user_id,
+    auth.name,
+    iso,
+    docCategory,
+    competence,
+    String(row.storage_name),
+    auth.user_id,
+    auth.name,
+    iso,
+  );
+
+  let obId = row.matched_obligation_id ? String(row.matched_obligation_id) : null;
+  let isRectification = false;
+
+  if (obId) {
+    const obRow = db
+      .prepare(`SELECT published_to_client_at, due_date, tax_amount_cents FROM client_obligations WHERE id = ?`)
+      .get(obId) as
+      | { published_to_client_at: string | null; due_date: string; tax_amount_cents: number | null }
+      | undefined;
+    if (obRow) {
+      isRectification = Boolean(obRow.published_to_client_at);
+      db.prepare(
+        `UPDATE client_obligations
+         SET status = 'done', done_at = ?, done_by = ?,
+             due_date = ?, document_id = ?,
+             published_to_client_at = COALESCE(published_to_client_at, ?),
+             tax_amount_cents = COALESCE(?, tax_amount_cents),
+             rectified_at = CASE WHEN published_to_client_at IS NOT NULL THEN ? ELSE rectified_at END
+         WHERE id = ?`,
+      ).run(
+        iso,
+        auth.name,
+        row.extracted_due_date ? dueDate : obRow.due_date,
+        docId,
+        iso,
+        amountCents,
+        iso,
+        obId,
+      );
+      db.prepare(
+        `UPDATE fiscal_tasks SET status = 'DONE', completed_at = ?, completed_by = ?
+         WHERE obligation_id = ? AND status != 'DONE'`,
+      ).run(iso, auth.name, obId);
+    } else {
+      obId = null;
+    }
+  }
+
+  // If no open obligation existed, create a published one-off delivery so it appears in the Client Portal
+  if (!obId) {
+    let tplId = modelRow?.linked_template_id ? String(modelRow.linked_template_id) : null;
+    if (!tplId) {
+      const code = `${String(modelRow?.code || 'DOC').slice(0, 12)}-${newId().slice(0, 4).toUpperCase()}`;
+      tplId = newId();
+      db.prepare(
+        `INSERT INTO obligation_templates (
+           id, code, name, scope, jurisdiction, department_id, due_rule_json,
+           regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before,
+           delivery_mode, competence_offset, target_scope, target_client_ids_json,
+           vault_folder_name, client_reminder_days_before, active, created_at
+         ) VALUES (?, ?, ?, ?, 'Nacional', ?, ?, '[]', 5, '["email"]', 7, ?, 0, 'selected_clients', ?, ?, 3, 1, ?)`,
+      ).run(
+        tplId,
+        code,
+        String(modelRow?.name || row.original_filename),
+        docKind === 'payroll_doc' ? 'TRABALHISTA' : 'FEDERAL',
+        modelRow?.department_id ? String(modelRow.department_id) : null,
+        JSON.stringify({ day: Number(dueDate.slice(8, 10)) || 20, frequency: 'once', business_day_adjust: 'none' }),
+        deliveryMode,
+        JSON.stringify([clientId]),
+        folderPath,
+        iso,
+      );
+    }
+    obId = newId();
+    db.prepare(
+      `INSERT INTO client_obligations (
+         id, client_id, template_id, competence, due_date, status,
+         done_at, done_by, document_id, published_to_client_at, tax_amount_cents, completion_note
+       ) VALUES (?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      obId,
+      clientId,
+      tplId,
+      competence,
+      dueDate,
+      iso,
+      auth.name,
+      docId,
+      iso,
+      amountCents,
+      'Enviado via Caixa de Entrada Inteligente.',
+    );
+  }
+
+  db.prepare(
+    `UPDATE smart_inbox_items
+     SET status = 'approved', matched_obligation_id = ?, processed_at = ?, processed_by = ?
+     WHERE id = ?`,
+  ).run(obId, iso, auth.name, itemId);
+
+  const clientUsers = db
+    .prepare(`SELECT user_id FROM client_users WHERE client_id = ?`)
+    .all(clientId) as { user_id: string }[];
+  const labelTitle = modelRow ? String(modelRow.name) : String(row.original_filename);
+  for (const cu of clientUsers) {
+    createNotification({
+      userId: cu.user_id,
+      type: deliveryMode === 'client_tax' ? 'tax.published' : 'document.delivered',
+      title:
+        deliveryMode === 'client_tax'
+          ? `Guia ${isRectification ? 'Retificada' : 'Disponível'}: ${labelTitle}`
+          : `Documento Entregue: ${labelTitle}`,
+      body: `Competência ${competence} • Prazo ${dueDate.split('-').reverse().join('/')}.`,
+      entityType: 'obligation',
+      entityId: obId,
+    });
+  }
+
+  writeAuditLog({
+    actorUserId: auth.user_id,
+    actorName: auth.name,
+    action: 'smart_inbox.approved',
+    entityType: 'smart_inbox',
+    entityId: itemId,
+    after: { client_id: clientId, obligation_id: obId, document_id: docId, is_rectification: isRectification },
+  });
+
+  const fresh = db
+    .prepare(`${SMART_INBOX_QUERY} WHERE s.id = ?`)
+    .get(itemId) as Record<string, unknown>;
+  return { ok: true, item: mapSmartInboxRow(fresh) };
+}
+
+officeRouter.post(
+  '/smart-inbox/:id/approve',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const iso = new Date().toISOString();
+    const tx = db.transaction(() => approveSmartInboxItemTx(auth, req.params.id, iso));
+    const result = tx();
+
+    if (!result.ok) {
+      sendProblem(res, 422, 'Não foi possível aprovar', result.reason);
+      return;
+    }
+    res.json(result.item);
+  },
+);
+
+officeRouter.post(
+  '/smart-inbox/approve-batch',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const rawIds = req.body?.item_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      sendProblem(res, 422, 'Seleção obrigatória', 'Selecione ao menos um item para aprovar em lote.');
+      return;
+    }
+
+    const ids = Array.from(new Set(rawIds.map(String).filter(Boolean))).slice(0, 50);
+    const iso = new Date().toISOString();
+    const approved: SmartInboxItem[] = [];
+    const skipped: Array<{ id: string; reason: string }> = [];
+
+    const tx = db.transaction(() => {
+      for (const id of ids) {
+        const r = approveSmartInboxItemTx(auth, id, iso);
+        if (r.ok) approved.push(r.item);
+        else skipped.push({ id, reason: r.reason });
+      }
+    });
+    tx();
+
+    res.json({
+      approved_count: approved.length,
+      skipped_count: skipped.length,
+      approved,
+      skipped,
+    });
+  },
+);
+
+officeRouter.delete(
+  '/smart-inbox/:id',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    const cur = db
+      .prepare(`SELECT original_filename FROM smart_inbox_items WHERE id = ?`)
+      .get(req.params.id) as { original_filename: string } | undefined;
+    if (!cur) {
+      sendProblem(res, 404, 'Não encontrado', 'Item da Caixa de Entrada não localizado.');
+      return;
+    }
+    db.prepare(`DELETE FROM smart_inbox_items WHERE id = ?`).run(req.params.id);
+    writeAuditLog({
+      actorUserId: auth.user_id,
+      actorName: auth.name,
+      action: 'smart_inbox.deleted',
+      entityType: 'smart_inbox',
+      entityId: req.params.id,
+      before: cur,
+    });
+    res.status(204).end();
+  },
+);

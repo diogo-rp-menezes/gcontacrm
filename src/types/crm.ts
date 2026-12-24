@@ -11,6 +11,8 @@ export type ObligationStatus = 'pending' | 'done' | 'late';
 export type ObligationFrequency = 'monthly' | 'quarterly' | 'yearly' | 'once';
 export type ObligationDeliveryMode = 'internal' | 'client_tax' | 'client_doc';
 export type ObligationTargetScope = 'by_regime' | 'selected_clients';
+export type DocumentModelKind = 'tax_guide' | 'payroll_doc' | 'accounting_report' | 'other';
+export type SmartInboxStatus = 'pending_review' | 'approved' | 'rejected' | 'duplicate';
 export type EmployeeStartView = 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
 export type FiscalDefaultView = 'auto' | 'calendar' | 'matrix' | 'list';
 export type BusinessDayAdjust = 'none' | 'previous' | 'next';
@@ -1828,5 +1830,78 @@ export interface ClientImportBatch {
   error_count: number;
   imported_by_name: string;
   created_at: string;
+}
+
+export interface DocumentModel {
+  id: string;
+  code: string;
+  name: string;
+  doc_kind: DocumentModelKind;
+  department_id: string | null;
+  department_name?: string | null;
+  linked_template_id: string | null;
+  linked_template_code?: string | null;
+  linked_template_name?: string | null;
+  vault_folder_name: string | null;
+  identifier_keywords: string[];
+  cnpj_regex?: string | null;
+  competence_regex?: string | null;
+  due_date_regex?: string | null;
+  amount_regex?: string | null;
+  auto_publish_on_high_confidence: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SmartInboxItem {
+  id: string;
+  batch_id: string;
+  original_filename: string;
+  mime_type: string;
+  size: number;
+  storage_name: string;
+  file_sha256: string;
+  extracted_text_preview: string;
+  matched_model_id: string | null;
+  matched_model_code?: string | null;
+  matched_model_name?: string | null;
+  matched_model_kind?: DocumentModelKind | null;
+  matched_client_id: string | null;
+  matched_client_name?: string | null;
+  matched_obligation_id: string | null;
+  matched_obligation_code?: string | null;
+  matched_obligation_status?: string | null;
+  is_rectification?: boolean;
+  extracted_cnpj: string | null;
+  extracted_competence: string | null;
+  extracted_due_date: string | null;
+  extracted_amount_cents: number | null;
+  confidence_score: number;
+  signals: string[];
+  status: SmartInboxStatus;
+  review_note: string | null;
+  uploaded_by: string;
+  uploaded_by_name: string;
+  created_at: string;
+  processed_at: string | null;
+  processed_by: string | null;
+}
+
+export interface DocumentExtractTestResult {
+  filename: string;
+  file_sha256: string;
+  extracted_text_preview: string;
+  matched_model_id: string | null;
+  matched_client_id: string | null;
+  matched_client_name: string | null;
+  matched_obligation_id: string | null;
+  is_rectification: boolean;
+  extracted_cnpj: string | null;
+  extracted_competence: string | null;
+  extracted_due_date: string | null;
+  extracted_amount_cents: number | null;
+  confidence_score: number;
+  signals: string[];
 }
 

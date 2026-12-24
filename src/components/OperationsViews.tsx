@@ -8,9 +8,11 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  FileCode2,
   FileSpreadsheet,
   FileText,
   Grid3X3,
+  Inbox,
   List,
   Lock,
   Mail,
@@ -50,12 +52,14 @@ import {
   BulkObligationAction,
   Client,
   Department,
+  DocumentModel,
   Employee,
   FiscalTask,
   Obligation,
   ObligationDeliveryMode,
   ObligationReminder,
   ObligationTemplate,
+  SmartInboxItem,
   TAX_SCOPE_LABELS,
   TaxCalendarScope,
   UserProfile,
@@ -63,8 +67,10 @@ import {
 import { FiscalBulkBar } from './FiscalBulkBar';
 import { FiscalMatrixView } from './FiscalMatrixView';
 import { FiscalMonthCalendar } from './FiscalMonthCalendar';
+import { DocumentModelsPanel } from './fiscal/DocumentModelsPanel';
 import { ObligationExecuteModal } from './fiscal/ObligationExecuteModal';
 import { ObligationRuleModal } from './fiscal/ObligationRuleModal';
+import { SmartInboxPanel } from './fiscal/SmartInboxPanel';
 
 export const FiscalCalendarView: React.FC<{
   currentUser: UserProfile;
@@ -88,10 +94,14 @@ export const FiscalCalendarView: React.FC<{
   const [clients, setClients] = useState<Client[]>(propClients || []);
   const [departments, setDepartments] = useState<Department[]>(propDepartments || []);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [docModels, setDocModels] = useState<DocumentModel[]>([]);
+  const [smartInboxItems, setSmartInboxItems] = useState<SmartInboxItem[]>([]);
 
   const competenceOptions = useMemo(() => getCompetenceOptions(), []);
   const [competence, setCompetence] = useState<string>(() => getCurrentCompetence());
-  const [activeTab, setActiveTab] = useState<'obligations' | 'tasks' | 'reminders' | 'templates'>('obligations');
+  const [activeTab, setActiveTab] = useState<
+    'obligations' | 'tasks' | 'reminders' | 'templates' | 'inbox' | 'models'
+  >('obligations');
   const [viewMode, setViewMode] = useState<FiscalViewMode>(() =>
     resolveDefaultFiscalView(currentUser),
   );
@@ -180,8 +190,14 @@ export const FiscalCalendarView: React.FC<{
       }
 
       if (!isClient) {
-        const clRes = await api.listClients();
+        const [clRes, modelsRes, inboxRes] = await Promise.all([
+          api.listClients(),
+          api.listDocumentModels().catch(() => [] as DocumentModel[]),
+          api.listSmartInbox().catch(() => [] as SmartInboxItem[]),
+        ]);
         setClients(clRes.data || []);
+        setDocModels(modelsRes);
+        setSmartInboxItems(inboxRes);
       }
     } catch (err) {
       setFeedback({
@@ -699,6 +715,42 @@ export const FiscalCalendarView: React.FC<{
           >
             <Clock className="w-4 h-4" />
             <span>Regras & Templates ({visibleTemplates.length})</span>
+          </button>
+        )}
+
+        {!isClient && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'inbox'}
+            onClick={() => setActiveTab('inbox')}
+            className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'inbox'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Inbox className="w-4 h-4" />
+            <span>
+              Caixa de Entrada ({smartInboxItems.filter((i) => i.status === 'pending_review').length})
+            </span>
+          </button>
+        )}
+
+        {!isClient && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'models'}
+            onClick={() => setActiveTab('models')}
+            className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'models'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <FileCode2 className="w-4 h-4" />
+            <span>Modelos de Documentos ({docModels.length})</span>
           </button>
         )}
       </div>
@@ -1382,6 +1434,33 @@ export const FiscalCalendarView: React.FC<{
             ))}
           </div>
         </div>
+      )}
+
+      {activeTab === 'inbox' && !isClient && (
+        <SmartInboxPanel
+          items={smartInboxItems}
+          models={docModels}
+          clients={clients}
+          onRefresh={loadFiscalData}
+          onNotify={(type, message) => {
+            setFeedback({ type, message });
+            onToast?.(message);
+          }}
+        />
+      )}
+
+      {activeTab === 'models' && !isClient && (
+        <DocumentModelsPanel
+          models={docModels}
+          templates={templates}
+          departments={departments}
+          canDelete={currentUser.role === 'admin' || currentUser.is_manager}
+          onRefresh={loadFiscalData}
+          onNotify={(type, message) => {
+            setFeedback({ type, message });
+            onToast?.(message);
+          }}
+        />
       )}
 
       {showRuleModal && !isClient && (

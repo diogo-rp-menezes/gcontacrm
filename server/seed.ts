@@ -1715,6 +1715,65 @@ function populateDemoDataset(): void {
        )`,
   ).run(iso, c1, iso, c1, c1);
 
+  // Seed starter Document Models (tax guides + DP/accounting documents)
+  const dasTplRow = db
+    .prepare(`SELECT id FROM obligation_templates WHERE code = 'DAS' LIMIT 1`)
+    .get() as { id: string } | undefined;
+  const insModel = db.prepare(
+    `INSERT OR IGNORE INTO document_models (
+       id, code, name, doc_kind, department_id, linked_template_id, vault_folder_name,
+       identifier_keywords_json, auto_publish_on_high_confidence, active, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+  );
+  insModel.run(
+    newId(),
+    'DAS',
+    'Guia DAS — Simples Nacional',
+    'tax_guide',
+    d1,
+    dasTplRow?.id || null,
+    'Fiscal / Guias DAS',
+    JSON.stringify(['DAS', 'SIMPLES NACIONAL', 'DOCUMENTO DE ARRECADACAO']),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'GFD',
+    'Guia GFD — FGTS Digital',
+    'tax_guide',
+    d3,
+    null,
+    'DP / Guias FGTS',
+    JSON.stringify(['GFD', 'FGTS DIGITAL', 'GUIA DO FGTS']),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'HOLERITE',
+    'Contracheques / Holerites Mensais',
+    'payroll_doc',
+    d3,
+    null,
+    'DP / Holerites',
+    JSON.stringify(['HOLERITE', 'CONTRACHEQUE', 'RECIBO DE PAGAMENTO', 'FOLHA DE PAGAMENTO']),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'PONTO',
+    'Espelho / Folha de Ponto Mensal',
+    'payroll_doc',
+    d3,
+    null,
+    'DP / Folha de Ponto',
+    JSON.stringify(['FOLHA DE PONTO', 'ESPELHO DE PONTO', 'CARTAO DE PONTO', 'PONTO']),
+    iso,
+    iso,
+  );
+
   runFiscalAutomations('system', 'Automação Fiscal');
 }
 
@@ -2033,6 +2092,8 @@ export function clearDatabaseForProduction(): void {
     db.prepare(`DELETE FROM email_templates`).run();
     db.prepare(`DELETE FROM fiscal_tasks`).run();
     db.prepare(`DELETE FROM obligation_reminders`).run();
+    db.prepare(`DELETE FROM smart_inbox_items`).run();
+    db.prepare(`DELETE FROM document_models`).run();
     db.prepare(`DELETE FROM client_obligations`).run();
     db.prepare(`DELETE FROM obligation_templates`).run();
     db.prepare(`DELETE FROM document_pendencies`).run();

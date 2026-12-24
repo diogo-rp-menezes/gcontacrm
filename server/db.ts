@@ -627,6 +627,55 @@ export function initSchema(): void {
       poll_interval_sec INTEGER NOT NULL DEFAULT 15,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS document_models (
+      id TEXT PRIMARY KEY,
+      office_id TEXT NOT NULL DEFAULT 'default',
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      doc_kind TEXT NOT NULL DEFAULT 'tax_guide',
+      department_id TEXT,
+      linked_template_id TEXT,
+      vault_folder_name TEXT,
+      identifier_keywords_json TEXT NOT NULL DEFAULT '[]',
+      cnpj_regex TEXT,
+      competence_regex TEXT,
+      due_date_regex TEXT,
+      amount_regex TEXT,
+      auto_publish_on_high_confidence INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS smart_inbox_items (
+      id TEXT PRIMARY KEY,
+      office_id TEXT NOT NULL DEFAULT 'default',
+      batch_id TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size INTEGER NOT NULL DEFAULT 0,
+      storage_name TEXT NOT NULL,
+      file_sha256 TEXT NOT NULL,
+      extracted_text_preview TEXT NOT NULL DEFAULT '',
+      matched_model_id TEXT,
+      matched_client_id TEXT,
+      matched_obligation_id TEXT,
+      extracted_cnpj TEXT,
+      extracted_competence TEXT,
+      extracted_due_date TEXT,
+      extracted_amount_cents INTEGER,
+      confidence_score INTEGER NOT NULL DEFAULT 0,
+      signals_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'pending_review',
+      review_note TEXT,
+      uploaded_by TEXT NOT NULL,
+      uploaded_by_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      processed_at TEXT,
+      processed_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_smart_inbox_sha256 ON smart_inbox_items(file_sha256);
+    CREATE INDEX IF NOT EXISTS idx_smart_inbox_status ON smart_inbox_items(status, created_at DESC);
   `);
 
   const ensureColumn = (table: string, column: string, definition: string) => {

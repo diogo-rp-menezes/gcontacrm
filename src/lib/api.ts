@@ -40,6 +40,8 @@ import {
   DemoAccount,
   Department,
   DocumentCategory,
+  DocumentExtractTestResult,
+  DocumentModel,
   DocumentPendency,
   DocumentPendencyStatus,
   DocumentReviewPayload,
@@ -68,6 +70,7 @@ import {
   Obligation,
   ObligationReminder,
   ObligationTemplate,
+  SmartInboxItem,
   OfficeConfig,
   OutboxEmail,
   Partner,
@@ -1302,6 +1305,74 @@ export const api = {
     rawRequest<Obligation>(`/obligations/${id}/client-payment`, {
       method: 'POST',
       body: formData,
+    }),
+
+  // --- DOCUMENT MODELS & SMART INBOX (FASE 2) ---
+  listDocumentModels: () => rawList<DocumentModel>('/document-models'),
+
+  createDocumentModel: (payload: Record<string, any>) =>
+    rawRequest<DocumentModel>('/document-models', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDocumentModel: (id: string, payload: Record<string, any>) =>
+    rawRequest<DocumentModel>(`/document-models/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDocumentModel: (id: string) =>
+    rawRequest<void>(`/document-models/${id}`, {
+      method: 'DELETE',
+    }),
+
+  testExtractDocumentModel: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return rawRequest<DocumentExtractTestResult>('/document-models/test-extract', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  listSmartInbox: (status?: string) =>
+    rawList<SmartInboxItem>(`/smart-inbox${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+
+  uploadSmartInboxBatch: (files: File[]) => {
+    const fd = new FormData();
+    for (const f of files) fd.append('files', f);
+    return rawRequest<{ batch_id: string; count: number; data: SmartInboxItem[] }>('/smart-inbox/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  updateSmartInboxItem: (id: string, payload: Record<string, any>) =>
+    rawRequest<SmartInboxItem>(`/smart-inbox/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  approveSmartInboxItem: (id: string) =>
+    rawRequest<SmartInboxItem>(`/smart-inbox/${id}/approve`, {
+      method: 'POST',
+    }),
+
+  approveSmartInboxBatch: (item_ids: string[]) =>
+    rawRequest<{
+      approved_count: number;
+      skipped_count: number;
+      approved: SmartInboxItem[];
+      skipped: Array<{ id: string; reason: string }>;
+    }>('/smart-inbox/approve-batch', {
+      method: 'POST',
+      body: JSON.stringify({ item_ids }),
+    }),
+
+  deleteSmartInboxItem: (id: string) =>
+    rawRequest<void>(`/smart-inbox/${id}`, {
+      method: 'DELETE',
     }),
 
   bulkUpdateObligations: (payload: BulkObligationsPayload) =>
