@@ -6,6 +6,9 @@ Bem-vindo à base documental técnica, funcional, arquitetural e histórica do *
 
 ## Índice da Documentação Ativa
 
+- **[Manual do Usuário e Roteiro de Validação por Rotinas Reais (`docs/manual-usuario/`)](./manual-usuario/README.md)**
+  - Guia prático em 4 jornadas (**Gestor**, **Fechamento Fiscal & DP**, **Atendimento/Cofre/Mobile PWA** e **Portal do Cliente/Segurança**) com **8 cenários reais** passo a passo e checkboxes para aprender e homologar todo o sistema.
+
 1. **[01 — Documentação Técnica e Arquitetural](./01-DOCUMENTACAO-TECNICA.md)**
    - Arquitetura Full-Stack TypeScript (`Express 4` + `React 19` + `Vite 8` + `better-sqlite3` WAL + `ws`), modelo de dados (**38 tabelas SQLite**), segurança (Scrypt, JWT, TOTP RFC 6238, AES-256-GCM, RBAC e Multi-Tenant), protocolo tempo real (`/ws` + WebRTC), motores nativos (PDF 1.4, `pdfjs-dist`, iCalendar RFC 5545, SMTP/Outbox, Scheduler, Web Push VAPID) e catálogo de endpoints REST (`/api/v1`).
 2. **[02 — Documentação Funcional e Regras de Negócio](./02-DOCUMENTACAO-FUNCIONAL.md)**

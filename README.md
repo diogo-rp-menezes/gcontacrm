@@ -13,6 +13,7 @@ Sistema de CRM operacional **Enterprise** para escritórios de contabilidade com
 ## Documentação Completa
 
 Consulte o índice completo em [docs/README.md](./docs/README.md):
+- **[Manual do Usuário e Roteiro de Validação (8 Cenários Reais)](./docs/manual-usuario/README.md)**
 - [01 — Documentação Técnica e Arquitetural](./docs/01-DOCUMENTACAO-TECNICA.md)
 - [02 — Documentação Funcional e Regras de Negócio](./docs/02-DOCUMENTACAO-FUNCIONAL.md)
 - [03 — Evolução Histórica, Análise Crítica e Roadmap](./docs/03-ANALISE-CRITICA-E-MELHORIAS.md)
