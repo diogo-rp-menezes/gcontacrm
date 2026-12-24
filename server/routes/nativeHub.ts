@@ -1311,8 +1311,16 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
   }
 
   const channelRaw = String(req.body?.channel || 'email').trim().toLowerCase();
-  const channel: 'email' | 'whatsapp' | 'both' =
-    channelRaw === 'whatsapp' ? 'whatsapp' : channelRaw === 'both' ? 'both' : 'email';
+  if (channelRaw === 'whatsapp' || channelRaw === 'both') {
+    sendProblem(
+      res,
+      422,
+      'WhatsApp bloqueado em lote',
+      'Por segurança anti-ban, disparos em lote estão disponíveis apenas por E-mail. Use o modo Individual para enviar mensagens pontuais por WhatsApp.',
+    );
+    return;
+  }
+  const channel: 'email' = 'email';
 
   const officeCfg = loadOfficeConfig();
   const sent: OutboxEmail[] = [];
@@ -1351,32 +1359,12 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
       continue;
     }
     const targetEmail = String(client.email || '').trim();
-    const targetPhone = String(client.phone || '').trim();
-    const wantsEmail = channel === 'email' || channel === 'both';
-    const wantsWa = channel === 'whatsapp' || channel === 'both';
-
-    if (wantsEmail && !wantsWa && !isValidEmail(targetEmail)) {
+    if (!isValidEmail(targetEmail)) {
       skipped.push({
         client_id: cid,
         client_name: displayName,
         email: targetEmail,
         reason: 'E-mail inválido ou ausente',
-      });
-      continue;
-    }
-    if (wantsWa && !wantsEmail && !targetPhone) {
-      skipped.push({
-        client_id: cid,
-        client_name: displayName,
-        reason: 'Telefone/WhatsApp ausente no cadastro do cliente',
-      });
-      continue;
-    }
-    if (wantsEmail && wantsWa && !isValidEmail(targetEmail) && !targetPhone) {
-      skipped.push({
-        client_id: cid,
-        client_name: displayName,
-        reason: 'E-mail e WhatsApp ausentes no cadastro',
       });
       continue;
     }
@@ -1393,34 +1381,18 @@ async function handleBulkSendEmails(req: AuthedRequest, res: any) {
     const renderedSubject = renderEmailTemplate(rawSubject, renderCtx, { singleLine: true });
     const renderedBody = renderEmailTemplate(rawBody, renderCtx);
 
-    if (wantsEmail && isValidEmail(targetEmail)) {
-      const delivered = await deliverNativeEmail({
-        clientId: cid,
-        templateId: validTemplateId,
-        category,
-        toEmail: targetEmail,
-        subject: renderedSubject,
-        body: renderedBody,
-        signature: officeCfg.default_email_signature,
-        sentBy: auth.name,
-      });
-      const row = selectOutboxStmt.get(delivered.id) as Record<string, unknown> | undefined;
-      if (row) sent.push(mapOutboxRow(row));
-    }
-
-    if (wantsWa && targetPhone) {
-      const waDelivered = await dispatchNativeWhatsApp({
-        clientId: cid,
-        templateId: validTemplateId,
-        category,
-        toPhone: targetPhone,
-        subject: renderedSubject,
-        body: renderedBody,
-        sentBy: auth.name,
-      });
-      const row = selectOutboxStmt.get(waDelivered.id) as Record<string, unknown> | undefined;
-      if (row) sent.push(mapOutboxRow(row));
-    }
+    const delivered = await deliverNativeEmail({
+      clientId: cid,
+      templateId: validTemplateId,
+      category,
+      toEmail: targetEmail,
+      subject: renderedSubject,
+      body: renderedBody,
+      signature: officeCfg.default_email_signature,
+      sentBy: auth.name,
+    });
+    const row = selectOutboxStmt.get(delivered.id) as Record<string, unknown> | undefined;
+    if (row) sent.push(mapOutboxRow(row));
   }
 
   if (sent.length > 0) {

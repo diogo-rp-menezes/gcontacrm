@@ -162,6 +162,7 @@ export interface Client {
   opened_at: string;
   email: string;
   phone: string;
+  notify_whatsapp_guides?: boolean;
   address: Address;
   notes: string;
   status: ClientStatus;
@@ -1054,6 +1055,7 @@ export interface Obligation {
   client_regime?: TaxRegime;
   client_email?: string;
   client_phone?: string;
+  client_notify_whatsapp?: boolean;
   template_id: string;
   code: string;
   name: string;

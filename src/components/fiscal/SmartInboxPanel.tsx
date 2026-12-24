@@ -269,6 +269,11 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
               <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
               <span>WhatsApp</span>
             </label>
+            {notifyWhatsapp && (
+              <span className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                (anti-ban: pausa 4–8s, máx. 10/lote)
+              </span>
+            )}
           </div>
           {counts.pending > 0 && statusFilter === 'pending' && (
             <button
@@ -282,7 +287,12 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
           {approvableSelectedIds.length > 0 && (
             <button
               type="button"
-              disabled={batchBusy}
+              disabled={batchBusy || (notifyWhatsapp && approvableSelectedIds.length > 10)}
+              title={
+                notifyWhatsapp && approvableSelectedIds.length > 10
+                  ? 'Limite anti-ban: no máximo 10 documentos por lote com WhatsApp ativado.'
+                  : undefined
+              }
               onClick={() => void handleApproveBatch()}
               className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow cursor-pointer disabled:opacity-50"
             >
@@ -290,7 +300,9 @@ export const SmartInboxPanel: React.FC<SmartInboxPanelProps> = ({
               <span>
                 {batchBusy
                   ? 'Aprovando lote...'
-                  : `Aprovar & Enviar (${approvableSelectedIds.length})`}
+                  : notifyWhatsapp && approvableSelectedIds.length > 10
+                    ? `Máx. 10 c/ WhatsApp (${approvableSelectedIds.length})`
+                    : `Aprovar & Enviar (${approvableSelectedIds.length})`}
               </span>
             </button>
           )}

@@ -41,7 +41,9 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
   const [amountBrl, setAmountBrl] = useState(centsToBrlInput(obligation.tax_amount_cents));
   const [note, setNote] = useState(obligation.completion_note || '');
   const [notifyEmail, setNotifyEmail] = useState(false);
-  const [notifyWhatsapp, setNotifyWhatsapp] = useState(false);
+  const [notifyWhatsapp, setNotifyWhatsapp] = useState(
+    Boolean(obligation.client_notify_whatsapp),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -266,6 +268,11 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
                   />
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
                   <span>Enviar por WhatsApp</span>
+                  {obligation.client_notify_whatsapp && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                      Preferência do cliente
+                    </span>
+                  )}
                 </label>
               </div>
             </div>

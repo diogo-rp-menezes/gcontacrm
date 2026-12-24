@@ -782,6 +782,7 @@ export function initSchema(): void {
   ensureColumn('office_config', 'whatsapp_api_key', 'TEXT');
   ensureColumn('office_config', 'whatsapp_phone_number_id', 'TEXT');
   ensureColumn('office_config', 'whatsapp_access_token', 'TEXT');
+  ensureColumn('clients', 'notify_whatsapp_guides', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('request_types', 'native_form_id', 'TEXT');
   ensureColumn('request_types', 'code', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('request_types', 'instructions', "TEXT NOT NULL DEFAULT ''");

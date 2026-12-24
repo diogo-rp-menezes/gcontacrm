@@ -2123,6 +2123,7 @@ function mapObligationRow(r: Record<string, unknown>, todayIso: string): Obligat
     client_name: String(r.client_name || ''),
     client_email: String(r.client_email || ''),
     client_phone: String(r.client_phone || ''),
+    client_notify_whatsapp: Boolean(r.client_notify_whatsapp),
     client_regime: (r.client_regime as TaxRegime) || 'SIMPLES',
     template_id: String(r.template_id),
     code: String(r.code),
@@ -2173,6 +2174,7 @@ const OBLIGATION_QUERY = `
          COALESCE(NULLIF(c.trade_name, ''), c.legal_name) as client_name,
          c.email as client_email,
          c.phone as client_phone,
+         c.notify_whatsapp_guides as client_notify_whatsapp,
          c.tax_regime as client_regime,
          t.code, t.name, t.scope, t.jurisdiction, t.department_id,
          d.name as department_name,
@@ -6240,6 +6242,19 @@ officeRouter.post(
     const notifyWhatsapp = req.body?.notify_whatsapp === true || req.body?.notify_whatsapp === 'true';
 
     const ids = Array.from(new Set(rawIds.map(String).filter(Boolean))).slice(0, 50);
+
+    // Anti-ban guardrail: max 10 items per batch when WhatsApp is enabled
+    const MAX_WHATSAPP_BATCH = 10;
+    if (notifyWhatsapp && ids.length > MAX_WHATSAPP_BATCH) {
+      sendProblem(
+        res,
+        422,
+        'Limite anti-ban excedido',
+        `Por segurança anti-ban do WhatsApp, a aprovação em lote com envio via WhatsApp aceita no máximo ${MAX_WHATSAPP_BATCH} documentos por vez (selecionados: ${ids.length}). Reduza a seleção ou desmarque WhatsApp.`,
+      );
+      return;
+    }
+
     const iso = new Date().toISOString();
     const approved: SmartInboxItem[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
@@ -6256,8 +6271,14 @@ officeRouter.post(
     let emailDispatched = 0;
     let whatsappDispatched = 0;
     if (notifyEmail || notifyWhatsapp) {
+      let waSentIndex = 0;
       for (const item of approved) {
         if (!item.matched_client_id) continue;
+        // Anti-ban cadence: random 4–8s pause between consecutive WhatsApp dispatches
+        if (notifyWhatsapp && waSentIndex > 0 && process.env.NODE_ENV !== 'test') {
+          const delayMs = 4000 + Math.floor(Math.random() * 4000);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
         const obRow = item.matched_obligation_id
           ? (db
               .prepare(`SELECT document_id, due_date, tax_amount_cents FROM client_obligations WHERE id = ?`)
@@ -6283,6 +6304,7 @@ officeRouter.post(
         }
         if (delivery.whatsapp_status === 'smtp_sent' || delivery.whatsapp_status === 'outbox_stored') {
           whatsappDispatched += 1;
+          waSentIndex += 1;
         }
       }
     }

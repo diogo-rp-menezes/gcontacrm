@@ -158,7 +158,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
         client_ids: ids,
         template_id: templateId || null,
         category,
-        channel,
+        channel: 'email',
         subject: subject.trim(),
         body: body.trim(),
         competence: competence.trim() || getDefaultCompetenceLabel(),
@@ -220,6 +220,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
             type="button"
             onClick={() => {
               setMode('bulk');
+              setChannel('email');
               setErrorMsg(null);
             }}
             className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
@@ -255,29 +256,39 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
           <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
             Canal de Envio
           </span>
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
-            {(
-              [
-                { id: 'email' as const, label: 'E-mail', icon: <Mail className="w-3 h-3" /> },
-                { id: 'whatsapp' as const, label: 'WhatsApp', icon: <MessageCircle className="w-3 h-3" /> },
-                { id: 'both' as const, label: 'Ambos', icon: <Send className="w-3 h-3" /> },
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setChannel(opt.id)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                  channel === opt.id
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {opt.icon}
-                <span>{opt.label}</span>
-              </button>
-            ))}
-          </div>
+          {mode === 'bulk' ? (
+            <span
+              title="Por segurança anti-ban do WhatsApp, disparos em lote utilizam apenas E-mail. Use o modo Individual para enviar mensagens pontuais por WhatsApp."
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+            >
+              <Mail className="w-3 h-3 text-sky-500" />
+              <span>Apenas E-mail no Lote (WhatsApp só no Individual)</span>
+            </span>
+          ) : (
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'email' as const, label: 'E-mail', icon: <Mail className="w-3 h-3" /> },
+                  { id: 'whatsapp' as const, label: 'WhatsApp', icon: <MessageCircle className="w-3 h-3" /> },
+                  { id: 'both' as const, label: 'Ambos', icon: <Send className="w-3 h-3" /> },
+                ]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setChannel(opt.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    channel === opt.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.icon}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Template Selector + Category + Competence */}
