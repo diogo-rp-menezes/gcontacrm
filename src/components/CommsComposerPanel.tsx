@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, Send, Users, User } from 'lucide-react';
+import { Eye, Mail, MessageCircle, Send, Users, User } from 'lucide-react';
 import {
   buildContextFromClient,
   EMAIL_TEMPLATE_CATEGORIES,
@@ -29,8 +29,10 @@ interface CommsComposerPanelProps {
     client_id?: string | null;
     template_id?: string | null;
     category: EmailTemplateCategory;
+    channel: 'email' | 'whatsapp' | 'both';
     competence: string;
     to_email: string;
+    to_phone: string;
     subject: string;
     body: string;
   }) => Promise<boolean>;
@@ -47,6 +49,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
   onSendBulk,
 }) => {
   const [mode, setMode] = useState<'bulk' | 'single'>('bulk');
+  const [channel, setChannel] = useState<'email' | 'whatsapp' | 'both'>('email');
   const [templateId, setTemplateId] = useState('');
   const [category, setCategory] = useState<EmailTemplateCategory>('FISCAL');
   const [competence, setCompetence] = useState(getDefaultCompetenceLabel());
@@ -58,6 +61,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
   // Single-mode fields
   const [singleClientId, setSingleClientId] = useState('');
   const [toEmail, setToEmail] = useState('');
+  const [toPhone, setToPhone] = useState('');
 
   // Bulk-mode fields
   const [regimeFilter, setRegimeFilter] = useState('ALL');
@@ -154,6 +158,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
         client_ids: ids,
         template_id: templateId || null,
         category,
+        channel: 'email',
         subject: subject.trim(),
         body: body.trim(),
         competence: competence.trim() || getDefaultCompetenceLabel(),
@@ -164,8 +169,12 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
       return;
     }
 
-    if (!toEmail.trim()) {
+    if ((channel === 'email' || channel === 'both') && !toEmail.trim()) {
       setErrorMsg('Informe o e-mail do destinatário.');
+      return;
+    }
+    if ((channel === 'whatsapp' || channel === 'both') && !toPhone.trim()) {
+      setErrorMsg('Informe o WhatsApp do destinatário (com DDD).');
       return;
     }
     if (subject.trim().length < 3 || body.trim().length < 10) {
@@ -177,13 +186,16 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
       client_id: singleClientId || null,
       template_id: templateId || null,
       category,
+      channel,
       competence: competence.trim() || getDefaultCompetenceLabel(),
       to_email: toEmail.trim(),
+      to_phone: toPhone.trim(),
       subject: subject.trim(),
       body: body.trim(),
     });
     if (ok) {
       setToEmail('');
+      setToPhone('');
       setSingleClientId('');
     }
   };
@@ -208,6 +220,7 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
             type="button"
             onClick={() => {
               setMode('bulk');
+              setChannel('email');
               setErrorMsg(null);
             }}
             className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
@@ -238,6 +251,46 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
       </div>
 
       <div className="p-3.5 space-y-2.5">
+        {/* Channel Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+            Canal de Envio
+          </span>
+          {mode === 'bulk' ? (
+            <span
+              title="Por segurança anti-ban do WhatsApp, disparos em lote utilizam apenas E-mail. Use o modo Individual para enviar mensagens pontuais por WhatsApp."
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+            >
+              <Mail className="w-3 h-3 text-sky-500" />
+              <span>Apenas E-mail no Lote (WhatsApp só no Individual)</span>
+            </span>
+          ) : (
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'email' as const, label: 'E-mail', icon: <Mail className="w-3 h-3" /> },
+                  { id: 'whatsapp' as const, label: 'WhatsApp', icon: <MessageCircle className="w-3 h-3" /> },
+                  { id: 'both' as const, label: 'Ambos', icon: <Send className="w-3 h-3" /> },
+                ]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setChannel(opt.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    channel === opt.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.icon}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Template Selector + Category + Competence */}
         <div className="grid grid-cols-12 gap-2">
           <div className="col-span-6">
@@ -408,7 +461,10 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
                   const id = e.target.value;
                   setSingleClientId(id);
                   const found = clients.find((c) => c.id === id);
-                  if (found) setToEmail(found.email);
+                  if (found) {
+                    setToEmail(found.email || '');
+                    setToPhone(found.phone || '');
+                  }
                 }}
                 className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
               >
@@ -420,23 +476,44 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
                 ))}
               </select>
             </div>
-            <div>
-              <label
-                htmlFor="comms-single-email"
-                className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5"
-              >
-                Destinatário (Para) *
-              </label>
-              <input
-                id="comms-single-email"
-                type="email"
-                required={mode === 'single'}
-                value={toEmail}
-                onChange={(e) => setToEmail(e.target.value)}
-                placeholder="cliente@empresa.com.br"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
-              />
-            </div>
+            {(channel === 'email' || channel === 'both') && (
+              <div>
+                <label
+                  htmlFor="comms-single-email"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5"
+                >
+                  E-mail (Para) *
+                </label>
+                <input
+                  id="comms-single-email"
+                  type="email"
+                  required={mode === 'single' && (channel === 'email' || channel === 'both')}
+                  value={toEmail}
+                  onChange={(e) => setToEmail(e.target.value)}
+                  placeholder="cliente@empresa.com.br"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            )}
+            {(channel === 'whatsapp' || channel === 'both') && (
+              <div className={channel === 'both' ? 'sm:col-span-2' : ''}>
+                <label
+                  htmlFor="comms-single-phone"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5"
+                >
+                  WhatsApp (com DDD) *
+                </label>
+                <input
+                  id="comms-single-phone"
+                  type="text"
+                  required={mode === 'single' && (channel === 'whatsapp' || channel === 'both')}
+                  value={toPhone}
+                  onChange={(e) => setToPhone(e.target.value)}
+                  placeholder="Ex.: (11) 99999-8888"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -534,7 +611,11 @@ export const CommsComposerPanel: React.FC<CommsComposerPanelProps> = ({
                 ? 'Disparando...'
                 : mode === 'bulk'
                   ? `Disparar para ${selectedClientIds.size} Cliente(s)`
-                  : 'Enviar E-mail'}
+                  : channel === 'whatsapp'
+                    ? 'Enviar WhatsApp'
+                    : channel === 'both'
+                      ? 'Enviar E-mail + WhatsApp'
+                      : 'Enviar E-mail'}
             </span>
           </button>
 

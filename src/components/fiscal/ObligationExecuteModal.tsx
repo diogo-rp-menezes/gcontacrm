@@ -4,6 +4,8 @@ import {
   FileCheck2,
   FolderOpen,
   Lock,
+  Mail,
+  MessageCircle,
   Paperclip,
   RefreshCw,
   Upload,
@@ -38,6 +40,10 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
   const [dueDate, setDueDate] = useState(obligation.due_date);
   const [amountBrl, setAmountBrl] = useState(centsToBrlInput(obligation.tax_amount_cents));
   const [note, setNote] = useState(obligation.completion_note || '');
+  const [notifyEmail, setNotifyEmail] = useState(false);
+  const [notifyWhatsapp, setNotifyWhatsapp] = useState(
+    Boolean(obligation.client_notify_whatsapp),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -59,6 +65,10 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
       fd.append('due_date', dueDate);
       fd.append('completion_note', note.trim());
       fd.append('publish_to_client', isInternal ? 'false' : 'true');
+      if (!isInternal) {
+        fd.append('notify_email', notifyEmail ? 'true' : 'false');
+        fd.append('notify_whatsapp', notifyWhatsapp ? 'true' : 'false');
+      }
       if (isTax && amountBrl.trim()) {
         const parsed = Number(amountBrl.replace(/\./g, '').replace(',', '.'));
         if (Number.isFinite(parsed) && parsed >= 0) {
@@ -70,11 +80,15 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
       }
 
       const updated = await api.executeObligation(obligation.id, fd);
+      const extras: string[] = [];
+      if (!isInternal && notifyEmail) extras.push('E-mail');
+      if (!isInternal && notifyWhatsapp) extras.push('WhatsApp');
+      const extraSuffix = extras.length > 0 ? ` + enviado via ${extras.join(' e ')}` : '';
       const msg = alreadyPublished
-        ? `${obligation.code} (${obligation.client_name}) retificada e atualizada no Portal do Cliente.`
+        ? `${obligation.code} (${obligation.client_name}) retificada e atualizada no Portal${extraSuffix}.`
         : isInternal
           ? `Rotina interna ${obligation.code} concluída com sucesso.`
-          : `${obligation.code} baixada e publicada para ${obligation.client_name}!`;
+          : `${obligation.code} baixada e publicada para ${obligation.client_name}${extraSuffix}!`;
       onExecuted(updated, msg);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao executar rotina.');
@@ -228,6 +242,41 @@ export const ObligationExecuteModal: React.FC<ObligationExecuteModalProps> = ({
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs resize-none"
             />
           </div>
+
+          {!isInternal && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                Envio Externo Opcional (com PDF anexo)
+              </div>
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyEmail}
+                    onChange={(e) => setNotifyEmail(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <Mail className="w-3.5 h-3.5 text-sky-500" />
+                  <span>Enviar por E-mail</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyWhatsapp}
+                    onChange={(e) => setNotifyWhatsapp(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Enviar por WhatsApp</span>
+                  {obligation.client_notify_whatsapp && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                      Preferência do cliente
+                    </span>
+                  )}
+                </label>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

@@ -199,6 +199,7 @@ function mapClientRow(
     opened_at: String(row.opened_at || ''),
     email: String(row.email || ''),
     phone: String(row.phone || ''),
+    notify_whatsapp_guides: Boolean(row.notify_whatsapp_guides),
     address,
     notes: String(row.notes || ''),
     status: (row.status as ClientStatus) || 'active',
@@ -595,14 +596,15 @@ clientsRouter.post(
     const companySize: CompanySize = body.company_size || 'ME';
     const tradeName = String(body.trade_name || '').trim();
     const phone = String(body.phone || '').trim();
+    const notifyWhatsappGuides = body.notify_whatsapp_guides ? 1 : 0;
 
     const tx = db.transaction(() => {
       db.prepare(
         `INSERT INTO clients (
           id, office_id, document_type, document, legal_name, trade_name, tax_regime, company_size,
           legal_nature, main_cnae, secondary_cnaes, state_registration, municipal_registration,
-          opened_at, email, phone, address_json, notes, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+          opened_at, email, phone, notify_whatsapp_guides, address_json, notes, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
       ).run(
         id,
         resolveOfficeId(auth),
@@ -620,6 +622,7 @@ clientsRouter.post(
         String(body.opened_at || '').trim(),
         email,
         phone,
+        notifyWhatsappGuides,
         JSON.stringify(body.address || {}),
         String(body.notes || '').trim(),
         iso,
@@ -1265,6 +1268,12 @@ clientsRouter.put(
     const companySize = (body.company_size ?? existing.company_size) as CompanySize;
     const nextEmail = String(body.email ?? existing.email).trim().toLowerCase();
     const nextPhone = String(body.phone ?? existing.phone).trim();
+    const nextNotifyWhatsapp =
+      body.notify_whatsapp_guides !== undefined
+        ? body.notify_whatsapp_guides
+          ? 1
+          : 0
+        : Number(existing.notify_whatsapp_guides || 0);
     const nextStatus = (body.status ?? existing.status) as ClientStatus;
 
     db.prepare(
@@ -1272,7 +1281,7 @@ clientsRouter.put(
         document_type = ?, document = ?, legal_name = ?, trade_name = ?,
         tax_regime = ?, company_size = ?, legal_nature = ?, main_cnae = ?,
         secondary_cnaes = ?, state_registration = ?, municipal_registration = ?,
-        opened_at = ?, email = ?, phone = ?, address_json = ?, notes = ?,
+        opened_at = ?, email = ?, phone = ?, notify_whatsapp_guides = ?, address_json = ?, notes = ?,
         status = ?, updated_at = ?
        WHERE id = ?`,
     ).run(
@@ -1294,6 +1303,7 @@ clientsRouter.put(
       String(body.opened_at ?? existing.opened_at).trim(),
       nextEmail,
       nextPhone,
+      nextNotifyWhatsapp,
       JSON.stringify(
         body.address !== undefined
           ? body.address

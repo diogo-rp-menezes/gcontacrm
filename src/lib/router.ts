@@ -16,6 +16,7 @@ const VIEW_TO_SLUG: Record<string, string> = {
   inbox: '/caixa-entrada',
   'fiscal-rules': '/regras-fiscais',
   'native-hub': '/comunicacao',
+  settings: '/configuracoes',
   forms: '/formularios',
   types: '/servicos',
   deps: '/departamentos',

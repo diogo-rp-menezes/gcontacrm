@@ -104,6 +104,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [mainCnae, setMainCnae] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [notifyWhatsappGuides, setNotifyWhatsappGuides] = useState(false);
   const [cidade, setCidade] = useState('Curitiba');
   const [uf, setUf] = useState('PR');
   const [notes, setNotes] = useState('');
@@ -191,6 +192,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setMainCnae('6201-5/01');
     setEmail('');
     setPhone('(41) 3333-0000');
+    setNotifyWhatsappGuides(false);
     setCidade('Curitiba');
     setUf('PR');
     setNotes('');
@@ -208,6 +210,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setMainCnae(maskCnae(client.main_cnae));
     setEmail(client.email);
     setPhone(maskBrazilianPhone(client.phone));
+    setNotifyWhatsappGuides(Boolean(client.notify_whatsapp_guides));
     setCidade(client.address?.cidade || 'Curitiba');
     setUf(maskUf(client.address?.uf || 'PR'));
     setNotes(client.notes || '');
@@ -271,6 +274,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         main_cnae: mainCnae.trim(),
         email: email.trim(),
         phone: phone.trim(),
+        notify_whatsapp_guides: notifyWhatsappGuides,
         address: { cidade: cidade.trim(), uf: uf.trim().toUpperCase() },
         notes: notes.trim(),
       };
@@ -887,6 +891,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   placeholder="(11) 99999-9999"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
                 />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyWhatsappGuides}
+                    onChange={(e) => setNotifyWhatsappGuides(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <span>
+                    Preferência: enviar guias e entregas pontuais por WhatsApp (pré-seleciona o checkbox ao baixar obrigações deste cliente)
+                  </span>
+                </label>
               </div>
             </div>
 

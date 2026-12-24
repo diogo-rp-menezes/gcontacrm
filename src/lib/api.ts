@@ -1382,20 +1382,32 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  approveSmartInboxItem: (id: string) =>
-    rawRequest<SmartInboxItem>(`/smart-inbox/${id}/approve`, {
-      method: 'POST',
-    }),
+  approveSmartInboxItem: (
+    id: string,
+    options?: { notify_email?: boolean; notify_whatsapp?: boolean },
+  ) =>
+    rawRequest<SmartInboxItem & { external_delivery?: Record<string, unknown> }>(
+      `/smart-inbox/${id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(options || {}),
+      },
+    ),
 
-  approveSmartInboxBatch: (item_ids: string[]) =>
+  approveSmartInboxBatch: (
+    item_ids: string[],
+    options?: { notify_email?: boolean; notify_whatsapp?: boolean },
+  ) =>
     rawRequest<{
       approved_count: number;
       skipped_count: number;
+      email_dispatched?: number;
+      whatsapp_dispatched?: number;
       approved: SmartInboxItem[];
       skipped: Array<{ id: string; reason: string }>;
     }>('/smart-inbox/approve-batch', {
       method: 'POST',
-      body: JSON.stringify({ item_ids }),
+      body: JSON.stringify({ item_ids, ...(options || {}) }),
     }),
 
   deleteSmartInboxItem: (id: string) =>
@@ -1630,9 +1642,46 @@ export const api = {
   // --- NATIVE HUB, OUTBOX & FORMS ---
   getNativeHubOverview: () => rawRequest<NativeHubOverview>('/office/overview'),
 
-  updateOfficeConfig: (payload: Partial<OfficeConfig>) =>
+  updateOfficeConfig: (
+    payload: Partial<OfficeConfig> & {
+      smtp_pass?: string;
+      whatsapp_api_key?: string;
+      whatsapp_access_token?: string;
+      rotate_ical_token?: boolean;
+    },
+  ) =>
     rawRequest<OfficeConfig>('/office/config', {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  testSmtpConfig: (payload: {
+    to_email: string;
+    smtp_host?: string;
+    smtp_port?: number;
+    smtp_secure?: boolean;
+    smtp_user?: string;
+    smtp_pass?: string;
+    smtp_from?: string;
+  }) =>
+    rawRequest<import('../types/crm').SmtpTestResult>('/office/smtp/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  testWhatsAppConfig: (payload: {
+    to_phone: string;
+    message?: string;
+    include_test_pdf?: boolean;
+    whatsapp_provider?: string;
+    whatsapp_base_url?: string;
+    whatsapp_instance?: string;
+    whatsapp_api_key?: string;
+    whatsapp_phone_number_id?: string;
+    whatsapp_access_token?: string;
+  }) =>
+    rawRequest<import('../types/crm').WhatsAppTestResult>('/office/whatsapp/test', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 
@@ -1659,12 +1708,14 @@ export const api = {
     obligation_id?: string | null;
     template_id?: string | null;
     category?: EmailTemplateCategory;
+    channel?: 'email' | 'whatsapp' | 'both';
     competence?: string;
-    to_email: string;
+    to_email?: string;
+    to_phone?: string;
     subject: string;
     body: string;
   }) =>
-    rawRequest<OutboxEmail>('/office/outbox/send', {
+    rawRequest<OutboxEmail & { wa_me_url?: string | null }>('/office/outbox/send', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
