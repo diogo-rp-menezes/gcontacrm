@@ -1874,6 +1874,8 @@ export interface DocumentModel {
   vault_folder_name: string | null;
   identifier_keywords: string[];
   field_rules?: DocumentFieldRule[];
+  sample_filename?: string | null;
+  sample_mime_type?: string | null;
   cnpj_regex?: string | null;
   competence_regex?: string | null;
   due_date_regex?: string | null;

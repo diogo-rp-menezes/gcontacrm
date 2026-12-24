@@ -162,6 +162,8 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
 
   // In-modal sample file viewer & live extraction state
   const [sampleFile, setSampleFile] = useState<File | null>(null);
+  const [sampleFilename, setSampleFilename] = useState<string | null>(null);
+  const [sampleMimeType, setSampleMimeType] = useState<string | null>(null);
   const [samplePreviewUrl, setSamplePreviewUrl] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<'pdf' | 'text'>('pdf');
   const [testingSample, setTestingSample] = useState(false);
@@ -178,6 +180,8 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
   const resetSamplePreview = () => {
     if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl);
     setSampleFile(null);
+    setSampleFilename(null);
+    setSampleMimeType(null);
     setSamplePreviewUrl(null);
     setSampleResult(null);
     setPreviewTab('pdf');
@@ -225,6 +229,28 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
     setNewRuleMask('text_contains');
     setNewRuleAnchor('');
     setShowModal(true);
+
+    // Automatically reload persisted sample PDF if this model has one
+    if (m.sample_filename) {
+      setSampleFilename(m.sample_filename);
+      setSampleMimeType(m.sample_mime_type || 'application/pdf');
+      void api
+        .fetchDocumentModelSampleBlob(m.id)
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          setSamplePreviewUrl(url);
+          setPreviewTab(
+            (m.sample_mime_type || '').includes('pdf') ||
+              m.sample_filename!.toLowerCase().endsWith('.pdf')
+              ? 'pdf'
+              : 'text',
+          );
+          return runLiveExtract(null, initialRules, m.id, m);
+        })
+        .catch(() => {
+          // Ignore if sample file was removed from disk
+        });
+    }
   };
 
   const handleRoleChange = (nextRole: DocumentFieldRole) => {
@@ -258,20 +284,25 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
     const nextRules = [...fieldRules, nextRule];
     setFieldRules(nextRules);
     setNewRuleAnchor('');
-    if (sampleFile) {
-      void runLiveExtract(sampleFile, nextRules);
+    if (sampleFile || (editing && sampleFilename)) {
+      void runLiveExtract(sampleFile, nextRules, editing?.id);
     }
   };
 
   const handleRemoveRule = (ruleId: string) => {
     const nextRules = fieldRules.filter((r) => r.id !== ruleId);
     setFieldRules(nextRules);
-    if (sampleFile) {
-      void runLiveExtract(sampleFile, nextRules);
+    if (sampleFile || (editing && sampleFilename)) {
+      void runLiveExtract(sampleFile, nextRules, editing?.id);
     }
   };
 
-  const runLiveExtract = async (file: File, rulesOverride?: DocumentFieldRule[]) => {
+  const runLiveExtract = async (
+    file: File | null,
+    rulesOverride?: DocumentFieldRule[],
+    modelIdOverride?: string,
+    modelSnapshot?: DocumentModel,
+  ) => {
     setTestingSample(true);
     try {
       const rulesToTest = rulesOverride ?? fieldRules;
@@ -279,17 +310,17 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
         .filter((r) => r.role === 'model_identifier' && r.anchor.trim())
         .map((r) => r.anchor.trim());
       const draftModel = {
-        id: editing?.id || 'draft-model',
-        code: (code || 'MODELO').trim().toUpperCase(),
-        name: (name || 'Modelo em Edição').trim(),
-        doc_kind: docKind,
-        department_id: departmentId || null,
-        linked_template_id: linkedTemplateId || null,
-        vault_folder_name: vaultFolderName.trim() || null,
+        id: modelSnapshot?.id || editing?.id || 'draft-model',
+        code: (modelSnapshot?.code || code || 'MODELO').trim().toUpperCase(),
+        name: (modelSnapshot?.name || name || 'Modelo em Edição').trim(),
+        doc_kind: modelSnapshot?.doc_kind || docKind,
+        department_id: modelSnapshot?.department_id ?? (departmentId || null),
+        linked_template_id: modelSnapshot?.linked_template_id ?? (linkedTemplateId || null),
+        vault_folder_name: modelSnapshot?.vault_folder_name ?? (vaultFolderName.trim() || null),
         identifier_keywords: keywordsFromRules,
         field_rules: rulesToTest,
       };
-      const res = await api.testExtractDocumentModel(file, draftModel);
+      const res = await api.testExtractDocumentModel(file, draftModel, modelIdOverride || editing?.id);
       setSampleResult(res);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Erro ao analisar arquivo de exemplo.');
@@ -301,6 +332,8 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
   const handleSampleFileUpload = (file: File) => {
     if (samplePreviewUrl) URL.revokeObjectURL(samplePreviewUrl);
     setSampleFile(file);
+    setSampleFilename(file.name);
+    setSampleMimeType(file.type || 'application/pdf');
     const url = URL.createObjectURL(file);
     setSamplePreviewUrl(url);
     setPreviewTab(file.type.includes('pdf') || file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'text');
@@ -329,13 +362,21 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
         identifier_keywords: identifierKeywords.length > 0 ? identifierKeywords : [code.trim().toUpperCase()],
         field_rules: fieldRules,
       };
+      let savedModel: DocumentModel;
       if (editing) {
-        await api.updateDocumentModel(editing.id, payload);
-        onNotify('success', `Modelo ${payload.code} atualizado com ${fieldRules.length} regra(s).`);
+        savedModel = await api.updateDocumentModel(editing.id, payload);
       } else {
-        await api.createDocumentModel(payload);
-        onNotify('success', `Modelo ${payload.code} criado e pronto para leitura na Caixa de Entrada.`);
+        savedModel = await api.createDocumentModel(payload);
       }
+      if (sampleFile) {
+        await api.uploadDocumentModelSample(savedModel.id, sampleFile);
+      }
+      onNotify(
+        'success',
+        editing
+          ? `Modelo ${payload.code} salvo com ${fieldRules.length} identificador(es)${sampleFile ? ' e PDF de exemplo' : ''}.`
+          : `Modelo ${payload.code} criado com sucesso.`,
+      );
       setShowModal(false);
       resetSamplePreview();
       await onRefresh();
@@ -527,13 +568,13 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
                       className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5 text-amber-400" />
-                      <span>{sampleFile ? 'Trocar Arquivo' : 'Carregar PDF de Exemplo'}</span>
+                      <span>{sampleFilename ? 'Trocar Arquivo' : 'Carregar PDF de Exemplo'}</span>
                     </button>
-                    {sampleFile && (
+                    {sampleFilename && (
                       <button
                         type="button"
                         disabled={testingSample}
-                        onClick={() => void runLiveExtract(sampleFile)}
+                        onClick={() => void runLiveExtract(sampleFile, undefined, editing?.id)}
                         className="px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${testingSample ? 'animate-spin' : ''}`} />
@@ -544,11 +585,11 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
                 </div>
 
                 {/* Preview Tabs (PDF visual vs Extracted raw text) */}
-                {sampleFile ? (
+                {sampleFilename ? (
                   <>
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
-                        {sampleFile.name}
+                        {sampleFilename}
                       </span>
                       <div className="inline-flex rounded-lg bg-slate-200/80 dark:bg-slate-800 p-0.5 shrink-0">
                         <button
@@ -578,10 +619,10 @@ export const DocumentModelsPanel: React.FC<DocumentModelsPanelProps> = ({
 
                     {previewTab === 'pdf' && samplePreviewUrl ? (
                       <div className="flex-1 min-h-[280px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-                        {sampleFile.type.startsWith('image/') ? (
+                        {(sampleMimeType || '').startsWith('image/') ? (
                           <img
                             src={samplePreviewUrl}
-                            alt={sampleFile.name}
+                            alt={sampleFilename}
                             className="w-full h-full object-contain max-h-[360px]"
                           />
                         ) : (

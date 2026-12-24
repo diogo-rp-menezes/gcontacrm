@@ -1327,9 +1327,28 @@ export const api = {
       method: 'DELETE',
     }),
 
-  testExtractDocumentModel: (file: File, draftModel?: Record<string, any>) => {
+  uploadDocumentModelSample: (id: string, file: File) => {
     const fd = new FormData();
     fd.append('file', file);
+    return rawRequest<DocumentModel>(`/document-models/${id}/sample`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  fetchDocumentModelSampleBlob: async (id: string): Promise<Blob> => {
+    const token = getAccessToken();
+    const res = await fetch(`/api/v1/document-models/${id}/sample`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Arquivo de exemplo indisponível.');
+    return res.blob();
+  },
+
+  testExtractDocumentModel: (file: File | null, draftModel?: Record<string, any>, modelId?: string) => {
+    const fd = new FormData();
+    if (file) fd.append('file', file);
+    if (modelId) fd.append('model_id', modelId);
     if (draftModel) {
       fd.append('draft_model_json', JSON.stringify(draftModel));
     }

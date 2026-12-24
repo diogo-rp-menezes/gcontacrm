@@ -16,74 +16,110 @@ function decodePdfLiteralString(raw: string): string {
     .replace(/\\([0-7]{1,3})/g, (_m, oct) => String.fromCharCode(parseInt(oct, 8)));
 }
 
-function extractTextFromPdfOperators(streamText: string): string {
-  const chunks: string[] = [];
-  // Match literal strings inside (...) followed by Tj or inside [...] TJ
-  const literalRegex = /\((?:\\.|[^\\()])*\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = literalRegex.exec(streamText)) !== null) {
-    const inner = match[0].slice(1, -1);
-    const decoded = decodePdfLiteralString(inner).trim();
-    if (decoded) chunks.push(decoded);
-  }
-  return chunks.join(' ');
-}
-
-function extractTextFromPdfBuffer(buffer: Buffer): string {
+function extractTextFallbackFromPdfBuffer(buffer: Buffer): string {
   const latin1 = buffer.toString('latin1');
   const extractedParts: string[] = [];
-
-  // 1. Scan all stream ... endstream blocks (attempt zlib inflate for FlateDecode)
   const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   let match: RegExpExecArray | null;
   let streamCount = 0;
-  while ((match = streamRegex.exec(latin1)) !== null && streamCount < 80) {
+  while ((match = streamRegex.exec(latin1)) !== null && streamCount < 60) {
     streamCount += 1;
     const rawStream = Buffer.from(match[1], 'latin1');
     let contentStr = '';
     try {
-      const inflated = zlib.inflateSync(rawStream);
-      contentStr = inflated.toString('latin1');
+      contentStr = zlib.inflateSync(rawStream).toString('latin1');
     } catch {
-      // Not FlateDecode or raw uncompressed stream
       contentStr = match[1];
     }
-
-    if (contentStr.includes('Tj') || contentStr.includes('TJ') || contentStr.includes('BT')) {
-      const text = extractTextFromPdfOperators(contentStr);
-      if (text) extractedParts.push(text);
+    const literalRegex = /\((?:\\.|[^\\()])*\)/g;
+    let lit: RegExpExecArray | null;
+    while ((lit = literalRegex.exec(contentStr)) !== null) {
+      const decoded = decodePdfLiteralString(lit[0].slice(1, -1)).trim();
+      if (decoded) extractedParts.push(decoded);
     }
   }
-
-  // 2. Fallback: if PDF had plain text outside streams or simple structure
-  if (extractedParts.length === 0) {
-    const plainFallback = extractTextFromPdfOperators(latin1);
-    if (plainFallback) extractedParts.push(plainFallback);
-  }
-
-  // 3. Last resort: extract printable sequences if buffer is actually text masquerading as .pdf (e.g. demo/test files)
-  const combined = extractedParts.join('\n').replace(/\s+/g, ' ').trim();
-  if (combined.length >= 12) {
-    return combined.slice(0, 12000);
-  }
-
+  const combined = extractedParts.join(' ').replace(/\s+/g, ' ').trim();
+  if (combined.length >= 12) return combined.slice(0, 20000);
   const utf8Text = buffer.toString('utf8');
   if (!utf8Text.startsWith('%PDF-')) {
-    return utf8Text.replace(/\s+/g, ' ').trim().slice(0, 12000);
+    return utf8Text.replace(/\s+/g, ' ').trim().slice(0, 20000);
   }
-
   return combined;
 }
 
+async function extractTextWithPdfJs(buffer: Buffer): Promise<string> {
+  // Dynamically import Mozilla pdfjs-dist legacy Node build (pure JS, full CID/ToUnicode support)
+  const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const loadingTask = pdfjsLib.getDocument({
+    data: new Uint8Array(buffer),
+    useSystemFonts: true,
+    disableFontFace: true,
+    verbosity: 0,
+  });
+
+  const pdfDoc = await loadingTask.promise;
+  const maxPages = Math.min(pdfDoc.numPages, 10);
+  const pageTexts: string[] = [];
+
+  for (let pageNum = 1; pageNum <= maxPages; pageNum += 1) {
+    const page = await pdfDoc.getPage(pageNum);
+    const content = await page.getTextContent();
+
+    // Sort items top-to-bottom (descending Y), then left-to-right (ascending X)
+    const items = (content.items as Array<{ str?: string; transform?: number[] }>)
+      .filter((it) => typeof it.str === 'string' && it.str.trim().length > 0)
+      .map((it) => ({
+        str: it.str!.trim(),
+        x: Array.isArray(it.transform) ? Number(it.transform[4] || 0) : 0,
+        y: Array.isArray(it.transform) ? Number(it.transform[5] || 0) : 0,
+      }))
+      .sort((a, b) => {
+        if (Math.abs(a.y - b.y) > 4) return b.y - a.y;
+        return a.x - b.x;
+      });
+
+    const lines: string[] = [];
+    let currentLine: string[] = [];
+    let lastY: number | null = null;
+    for (const item of items) {
+      if (lastY !== null && Math.abs(item.y - lastY) > 4) {
+        if (currentLine.length > 0) lines.push(currentLine.join(' '));
+        currentLine = [];
+      }
+      currentLine.push(item.str);
+      lastY = item.y;
+    }
+    if (currentLine.length > 0) lines.push(currentLine.join(' '));
+    pageTexts.push(lines.join('\n'));
+  }
+
+  await loadingTask.destroy();
+  return pageTexts.join('\n\n').trim().slice(0, 20000);
+}
+
 /**
- * Extracts readable text from PDF, TXT, XML, CSV, or JSON buffers natively with zero external binaries.
+ * Extracts readable text from real PDFs (including CID/TrueType/ToUnicode fonts from Caixa FGTS Digital,
+ * Receita Federal DARF/DAS, and payroll systems) as well as TXT, XML, CSV, and JSON files.
  */
-export function extractDocumentText(buffer: Buffer, originalFilename: string, mimeType?: string): string {
+export async function extractDocumentText(
+  buffer: Buffer,
+  originalFilename: string,
+  mimeType?: string,
+): Promise<string> {
   const lowerName = (originalFilename || '').toLowerCase();
   const lowerMime = (mimeType || '').toLowerCase();
 
   if (lowerName.endsWith('.pdf') || lowerMime.includes('pdf')) {
-    return extractTextFromPdfBuffer(buffer);
+    const startsWithPdf = buffer.subarray(0, 5).toString('latin1') === '%PDF-';
+    if (startsWithPdf) {
+      try {
+        const text = await extractTextWithPdfJs(buffer);
+        if (text.length > 0) return text;
+      } catch {
+        // Fallback below
+      }
+    }
+    return extractTextFallbackFromPdfBuffer(buffer);
   }
 
   if (
@@ -96,7 +132,7 @@ export function extractDocumentText(buffer: Buffer, originalFilename: string, mi
     lowerMime.includes('xml') ||
     lowerMime.includes('json')
   ) {
-    return buffer.toString('utf8').replace(/\s+/g, ' ').trim().slice(0, 12000);
+    return buffer.toString('utf8').replace(/\s+/g, ' ').trim().slice(0, 20000);
   }
 
   return '';

@@ -21,6 +21,7 @@ import {
   writeAuditLog,
 } from '../db';
 import { multiSafeUpload, singleSafeUpload } from '../upload';
+import { storageProvider } from '../storage';
 import { computeSha256Hex, extractDocumentText } from '../pdfExtractor';
 import { matchDocumentToObligation } from '../../src/lib/documentMatcher';
 import {
@@ -5037,6 +5038,8 @@ function mapDocumentModelRow(r: Record<string, unknown>): DocumentModel {
     vault_folder_name: r.vault_folder_name ? String(r.vault_folder_name) : null,
     identifier_keywords: keywords,
     field_rules: fieldRules,
+    sample_filename: r.sample_filename ? String(r.sample_filename) : null,
+    sample_mime_type: r.sample_mime_type ? String(r.sample_mime_type) : null,
     cnpj_regex: r.cnpj_regex ? String(r.cnpj_regex) : null,
     competence_regex: r.competence_regex ? String(r.competence_regex) : null,
     due_date_regex: r.due_date_regex ? String(r.due_date_regex) : null,
@@ -5391,20 +5394,115 @@ officeRouter.delete(
 );
 
 officeRouter.post(
-  '/document-models/test-extract',
+  '/document-models/:id/sample',
   requireAuth,
   requireRoles('admin', 'manager', 'employee'),
   singleSafeUpload('file'),
   (req: AuthedRequest, res) => {
-    const auth = req.auth!;
+    const modelId = req.params.id;
     const file = req.file;
     if (!file) {
+      sendProblem(res, 422, 'Arquivo obrigatório', 'Envie um arquivo de exemplo para salvar no modelo.');
+      return;
+    }
+    const exists = db.prepare(`SELECT id FROM document_models WHERE id = ?`).get(modelId);
+    if (!exists) {
+      sendProblem(res, 404, 'Não encontrado', 'Modelo de documento não localizado.');
+      return;
+    }
+    const iso = new Date().toISOString();
+    db.prepare(
+      `UPDATE document_models
+       SET sample_filename = ?, sample_mime_type = ?, sample_storage_name = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(file.originalname, file.mimetype || 'application/pdf', file.filename, iso, modelId);
+
+    const updated = db
+      .prepare(`${DOCUMENT_MODEL_QUERY} WHERE m.id = ?`)
+      .get(modelId) as Record<string, unknown>;
+    res.json(mapDocumentModelRow(updated));
+  },
+);
+
+officeRouter.get(
+  '/document-models/:id/sample',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  async (req: AuthedRequest, res) => {
+    const row = db
+      .prepare(
+        `SELECT sample_filename, sample_mime_type, sample_storage_name
+         FROM document_models WHERE id = ?`,
+      )
+      .get(req.params.id) as
+      | { sample_filename: string | null; sample_mime_type: string | null; sample_storage_name: string | null }
+      | undefined;
+
+    if (!row || !row.sample_storage_name) {
+      sendProblem(res, 404, 'Sem arquivo de exemplo', 'Este modelo ainda não possui arquivo de exemplo salvo.');
+      return;
+    }
+    const stream = await storageProvider.getReadStream(row.sample_storage_name);
+    if (!stream) {
+      sendProblem(res, 404, 'Arquivo indisponível', 'Arquivo de exemplo não encontrado no armazenamento.');
+      return;
+    }
+    res.setHeader('Content-Type', row.sample_mime_type || 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${encodeURIComponent(row.sample_filename || 'modelo.pdf')}"`,
+    );
+    stream.pipe(res);
+  },
+);
+
+officeRouter.post(
+  '/document-models/test-extract',
+  requireAuth,
+  requireRoles('admin', 'manager', 'employee'),
+  singleSafeUpload('file'),
+  async (req: AuthedRequest, res) => {
+    const auth = req.auth!;
+    let buf: Buffer;
+    let originalName = '';
+    let mimeType = 'application/pdf';
+
+    if (req.file) {
+      buf = req.file.buffer || Buffer.alloc(0);
+      originalName = req.file.originalname;
+      mimeType = req.file.mimetype || 'application/pdf';
+    } else if (req.body?.model_id) {
+      const saved = db
+        .prepare(
+          `SELECT sample_filename, sample_mime_type, sample_storage_name
+           FROM document_models WHERE id = ?`,
+        )
+        .get(String(req.body.model_id)) as
+        | { sample_filename: string | null; sample_mime_type: string | null; sample_storage_name: string | null }
+        | undefined;
+      if (!saved || !saved.sample_storage_name) {
+        sendProblem(res, 422, 'Arquivo obrigatório', 'Envie um arquivo de exemplo para testar a extração.');
+        return;
+      }
+      const stream = await storageProvider.getReadStream(saved.sample_storage_name);
+      if (!stream) {
+        sendProblem(res, 404, 'Arquivo indisponível', 'Arquivo salvo não encontrado.');
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      buf = Buffer.concat(chunks);
+      originalName = saved.sample_filename || 'modelo.pdf';
+      mimeType = saved.sample_mime_type || 'application/pdf';
+    } else {
       sendProblem(res, 422, 'Arquivo obrigatório', 'Envie um arquivo de exemplo para testar a extração.');
       return;
     }
-    const buf = file.buffer || Buffer.alloc(0);
+
     const sha256 = computeSha256Hex(buf);
-    const extractedText = extractDocumentText(buf, file.originalname, file.mimetype);
+    const extractedText = await extractDocumentText(buf, originalName, mimeType);
     const { models, clients, obligations } = loadMatcherContext(auth);
 
     let testModels = models;
@@ -5437,7 +5535,7 @@ officeRouter.post(
     }
 
     const match = matchDocumentToObligation({
-      filename: file.originalname,
+      filename: originalName,
       extractedText,
       models: testModels,
       clients,
@@ -5448,9 +5546,9 @@ officeRouter.post(
       : null;
 
     res.json({
-      filename: file.originalname,
+      filename: originalName,
       file_sha256: sha256,
-      extracted_text_preview: extractedText.slice(0, 4000),
+      extracted_text_preview: extractedText.slice(0, 6000),
       ...match,
       matched_client_name: matchedClient ? matchedClient.trade_name || matchedClient.legal_name : null,
     });
@@ -5480,7 +5578,7 @@ officeRouter.post(
   requireAuth,
   requireRoles('admin', 'manager', 'employee'),
   multiSafeUpload('files', 30),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const auth = req.auth!;
     const files = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
     if (files.length === 0) {
@@ -5491,12 +5589,21 @@ officeRouter.post(
     const batchId = newId();
     const iso = new Date().toISOString();
     const { models, clients, obligations } = loadMatcherContext(auth);
+
+    // Pre-extract text with pdfjs-dist asynchronously before opening synchronous SQLite transaction
+    const prepared = await Promise.all(
+      files.map(async (file) => {
+        const buf = file.buffer || Buffer.alloc(0);
+        const sha256 = computeSha256Hex(buf);
+        const extractedText = await extractDocumentText(buf, file.originalname, file.mimetype);
+        return { file, buf, sha256, extractedText };
+      }),
+    );
+
     const createdIds: string[] = [];
 
     const tx = db.transaction(() => {
-      for (const file of files) {
-        const buf = file.buffer || Buffer.alloc(0);
-        const sha256 = computeSha256Hex(buf);
+      for (const { file, buf, sha256, extractedText } of prepared) {
         const existingDup = db
           .prepare(
             `SELECT id, original_filename FROM smart_inbox_items
@@ -5504,7 +5611,6 @@ officeRouter.post(
           )
           .get(sha256) as { id: string; original_filename: string } | undefined;
 
-        const extractedText = extractDocumentText(buf, file.originalname, file.mimetype);
         const match = matchDocumentToObligation({
           filename: file.originalname,
           extractedText,
