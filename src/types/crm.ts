@@ -8,7 +8,42 @@ export type RequestPriority = 'LOW' | 'NORMAL' | 'HIGH';
 export type SlaStatus = 'on_time' | 'at_risk' | 'late' | 'paused';
 export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'file' | 'select' | 'checkbox';
 export type ObligationStatus = 'pending' | 'done' | 'late';
-export type ObligationFrequency = 'monthly' | 'quarterly' | 'yearly';
+export type ObligationFrequency = 'monthly' | 'quarterly' | 'yearly' | 'once';
+export type ObligationDeliveryMode = 'internal' | 'client_tax' | 'client_doc';
+export type ObligationTargetScope = 'by_regime' | 'selected_clients';
+export type DocumentModelKind = 'tax_guide' | 'payroll_doc' | 'accounting_report' | 'other';
+export type DocumentFieldRole =
+  | 'model_identifier'
+  | 'cnpj_cpf'
+  | 'competence'
+  | 'due_date'
+  | 'amount'
+  | 'other';
+export type DocumentFieldDataType = 'text' | 'date' | 'cnpj_cpf' | 'currency';
+export type DocumentFieldMask =
+  | 'text_contains'
+  | 'MM/AAAA'
+  | 'MMMM/AAAA'
+  | 'MMMM de AAAA'
+  | 'DD/MM/AAAA'
+  | 'AAAA-MM'
+  | 'MMAAAA'
+  | 'CNPJ_14'
+  | 'CNPJ_ROOT_8'
+  | 'CPF_11'
+  | 'BRL_CURRENCY';
+
+export interface DocumentFieldRule {
+  id: string;
+  role: DocumentFieldRole;
+  data_type: DocumentFieldDataType;
+  anchor: string;
+  mask?: DocumentFieldMask;
+  required?: boolean;
+}
+export type SmartInboxStatus = 'pending_review' | 'approved' | 'rejected' | 'duplicate';
+export type EmployeeStartView = 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
+export type FiscalDefaultView = 'auto' | 'calendar' | 'matrix' | 'list';
 export type BusinessDayAdjust = 'none' | 'previous' | 'next';
 export type ShareRole = 'reader' | 'writer';
 
@@ -21,6 +56,8 @@ export interface Me {
   employee_id: string | null;
   department_id?: string | null;
   view_all_scope?: boolean;
+  default_start_view?: EmployeeStartView;
+  default_fiscal_view?: FiscalDefaultView;
   client_id: string | null;
   client_name?: string | null;
   totp_enabled: boolean;
@@ -878,6 +915,8 @@ export interface Employee {
   active: boolean;
   is_manager: boolean;
   view_all_scope?: boolean;
+  default_start_view?: EmployeeStartView;
+  default_fiscal_view?: FiscalDefaultView;
   totp_enabled?: boolean;
   open_requests: number;
   open_fiscal_tasks?: number;
@@ -991,9 +1030,16 @@ export interface ObligationTemplate {
   due_rule: {
     day: number;
     frequency: ObligationFrequency;
+    months?: number[];
     business_day_adjust: BusinessDayAdjust;
   };
   regimes: TaxRegime[];
+  delivery_mode?: ObligationDeliveryMode;
+  competence_offset?: number;
+  target_scope?: ObligationTargetScope;
+  target_client_ids?: string[];
+  vault_folder_name?: string | null;
+  client_reminder_days_before?: number;
   reminder_days_before: number | number[];
   reminder_channels: ReminderChannel[];
   auto_task_days_before: number;
@@ -1014,11 +1060,24 @@ export interface Obligation {
   scope?: TaxCalendarScope;
   jurisdiction?: string;
   department_id?: string | null;
+  department_name?: string | null;
+  frequency?: ObligationFrequency;
+  delivery_mode?: ObligationDeliveryMode;
   competence: string;
   due_date: string;
   status: ObligationStatus;
   done_at: string | null;
   done_by?: string | null;
+  document_id?: string | null;
+  document_name?: string | null;
+  published_to_client_at?: string | null;
+  tax_amount_cents?: number | null;
+  client_paid_at?: string | null;
+  payment_receipt_document_id?: string | null;
+  payment_receipt_name?: string | null;
+  completion_note?: string | null;
+  rectified_at?: string | null;
+  vault_folder_name?: string | null;
   days_remaining?: number;
   days_until_due?: number;
   reminder_days_before?: number;
@@ -1574,6 +1633,8 @@ export interface ClientDashboardData {
   assigned_team?: ClientAssignedMember[];
   recent_requests: ServiceRequest[];
   upcoming_obligations: Obligation[];
+  published_taxes?: Obligation[];
+  delivered_documents?: Obligation[];
   recent_documents?: DocumentItem[];
   recent_reminders?: ObligationReminder[];
   primary_contact: { name: string; email: string; department: string } | null;
@@ -1798,5 +1859,81 @@ export interface ClientImportBatch {
   error_count: number;
   imported_by_name: string;
   created_at: string;
+}
+
+export interface DocumentModel {
+  id: string;
+  code: string;
+  name: string;
+  doc_kind: DocumentModelKind;
+  department_id: string | null;
+  department_name?: string | null;
+  linked_template_id: string | null;
+  linked_template_code?: string | null;
+  linked_template_name?: string | null;
+  vault_folder_name: string | null;
+  identifier_keywords: string[];
+  field_rules?: DocumentFieldRule[];
+  sample_filename?: string | null;
+  sample_mime_type?: string | null;
+  cnpj_regex?: string | null;
+  competence_regex?: string | null;
+  due_date_regex?: string | null;
+  amount_regex?: string | null;
+  auto_publish_on_high_confidence: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SmartInboxItem {
+  id: string;
+  batch_id: string;
+  original_filename: string;
+  mime_type: string;
+  size: number;
+  storage_name: string;
+  file_sha256: string;
+  extracted_text_preview: string;
+  matched_model_id: string | null;
+  matched_model_code?: string | null;
+  matched_model_name?: string | null;
+  matched_model_kind?: DocumentModelKind | null;
+  matched_client_id: string | null;
+  matched_client_name?: string | null;
+  matched_obligation_id: string | null;
+  matched_obligation_code?: string | null;
+  matched_obligation_status?: string | null;
+  is_rectification?: boolean;
+  extracted_cnpj: string | null;
+  extracted_competence: string | null;
+  extracted_due_date: string | null;
+  extracted_amount_cents: number | null;
+  confidence_score: number;
+  signals: string[];
+  status: SmartInboxStatus;
+  review_note: string | null;
+  uploaded_by: string;
+  uploaded_by_name: string;
+  created_at: string;
+  processed_at: string | null;
+  processed_by: string | null;
+}
+
+export interface DocumentExtractTestResult {
+  filename: string;
+  file_sha256: string;
+  extracted_text_preview: string;
+  matched_model_id: string | null;
+  matched_client_id: string | null;
+  matched_client_name: string | null;
+  matched_obligation_id: string | null;
+  is_rectification: boolean;
+  extracted_cnpj: string | null;
+  extracted_competence: string | null;
+  extracted_due_date: string | null;
+  extracted_amount_cents: number | null;
+  confidence_score: number;
+  signals: string[];
 }
 

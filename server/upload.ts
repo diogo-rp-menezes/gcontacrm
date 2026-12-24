@@ -212,3 +212,74 @@ export function singleSafeUpload(fieldName = 'file') {
     });
   };
 }
+
+const safeMultiMulter = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_UPLOAD_BYTES,
+    files: 30,
+  },
+  fileFilter: (_req, file, cb) => {
+    const check = validateUploadFile(file.originalname, file.mimetype);
+    if (!check.valid) {
+      cb(new UploadValidationError(check.reason || 'Arquivo não permitido.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+export function multiSafeUpload(fieldName = 'files', maxCount = 30) {
+  const handler = safeMultiMulter.array(fieldName, maxCount);
+  return (req: Request, res: Response, next: NextFunction): void => {
+    handler(req, res, (err: unknown) => {
+      if (err) {
+        if (err instanceof UploadValidationError) {
+          sendProblem(res, err.status, err.title, err.message);
+          return;
+        }
+        if (err instanceof multer.MulterError) {
+          sendProblem(res, 422, 'Erro no upload em lote', err.message);
+          return;
+        }
+        sendProblem(
+          res,
+          422,
+          'Falha ao processar lote de arquivos',
+          err instanceof Error ? err.message : 'Arquivo inválido.',
+        );
+        return;
+      }
+
+      const files = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
+      if (files.length === 0) {
+        next();
+        return;
+      }
+
+      Promise.all(
+        files.map(async (f) => {
+          const ext = path.extname(f.originalname || '').toLowerCase().slice(0, 12);
+          const safeExt = /^[.a-z0-9]+$/.test(ext) ? ext : '';
+          const storageKey = `${newId()}${safeExt}`;
+          await storageProvider.putBuffer(
+            storageKey,
+            f.buffer || Buffer.alloc(0),
+            f.mimetype || 'application/octet-stream',
+          );
+          f.filename = storageKey;
+          f.path = storageProvider.resolveLocalPath?.(storageKey) || storageKey;
+        }),
+      )
+        .then(() => next())
+        .catch((storeErr: unknown) => {
+          sendProblem(
+            res,
+            500,
+            'Falha ao armazenar lote de arquivos',
+            storeErr instanceof Error ? storeErr.message : 'Erro interno de armazenamento.',
+          );
+        });
+    });
+  };
+}

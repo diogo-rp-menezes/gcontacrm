@@ -91,7 +91,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const isOfficeStaff = user.role !== 'client_user';
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-  const [activeTab, setActiveTab] = useState<DocumentsWorkspaceTab>('triage');
+  const [activeTab, setActiveTab] = useState<DocumentsWorkspaceTab>(() =>
+    isOfficeStaff ? 'triage' : 'vault',
+  );
 
   // Client scope: 'ALL' allowed in Triage/Pendencies for office staff; vault uses specific clientId
   const [clientScope, setClientScope] = useState<string>(
@@ -162,13 +164,22 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       setBreadcrumbs([{ id: null, name: 'Raiz do Cofre' }]);
       return;
     }
+    if (!isOfficeStaff) {
+      if (activeTab !== 'vault') setActiveTab('vault');
+      if (user.client_id) {
+        if (clientScope !== user.client_id) setClientScope(user.client_id);
+        if (vaultClientId !== user.client_id) {
+          setVaultClientId(user.client_id);
+          setCurrentFolderId(null);
+          setBreadcrumbs([{ id: null, name: 'Raiz do Cofre' }]);
+        }
+      }
+      return;
+    }
     if (!vaultClientId && clients.length > 0) {
       setVaultClientId(user.client_id || clients[0].id);
     }
-    if (!isOfficeStaff && user.client_id && clientScope !== user.client_id) {
-      setClientScope(user.client_id);
-    }
-  }, [initialClientId, clients, user.client_id, isOfficeStaff, vaultClientId, clientScope]);
+  }, [initialClientId, clients, user.client_id, isOfficeStaff, vaultClientId, clientScope, activeTab]);
 
   const loadTriageWorkspace = async () => {
     setTriageLoading(true);
@@ -588,10 +599,12 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           />
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white leading-tight">
-              Cofre de Documentos e Triagem
+              {isOfficeStaff ? 'Cofre de Documentos e Triagem' : 'Cofre de Documentos'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Valide arquivos recebidos, acompanhe pendências por cliente e organize pastas do cofre.
+              {isOfficeStaff
+                ? 'Valide arquivos recebidos, acompanhe pendências por cliente e organize pastas do cofre.'
+                : 'Acesse suas guias, relatórios e arquivos organizados por pasta ou envie novos documentos.'}
             </p>
           </div>
         </div>
@@ -651,7 +664,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         </div>
       </div>
 
-      {/* 4-Metric KPI Strip */}
+      {/* 4-Metric KPI Strip (Office Staff only) */}
+      {isOfficeStaff && (
       <div
         data-testid="documents-kpi-strip"
         className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800"
@@ -706,8 +720,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
-      {/* Workspace Tabs */}
+      {/* Workspace Tabs (Office Staff only; clients go straight to Pastas do Cofre) */}
+      {isOfficeStaff && (
       <div
         role="tablist"
         aria-label="Abas do Cofre de Documentos"
@@ -780,9 +796,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           </button>
         )}
       </div>
+      )}
 
       {/* TAB 1: FILA DE TRIAGEM */}
-      {activeTab === 'triage' && (
+      {isOfficeStaff && activeTab === 'triage' && (
         <div className="space-y-4">
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1050,7 +1067,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       )}
 
       {/* TAB 2: PENDÊNCIAS POR CLIENTE */}
-      {activeTab === 'pendencies' && (
+      {isOfficeStaff && activeTab === 'pendencies' && (
         <DocumentPendenciesPanel
           isOfficeStaff={isOfficeStaff}
           clients={clients}

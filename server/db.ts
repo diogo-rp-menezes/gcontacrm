@@ -627,6 +627,55 @@ export function initSchema(): void {
       poll_interval_sec INTEGER NOT NULL DEFAULT 15,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS document_models (
+      id TEXT PRIMARY KEY,
+      office_id TEXT NOT NULL DEFAULT 'default',
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      doc_kind TEXT NOT NULL DEFAULT 'tax_guide',
+      department_id TEXT,
+      linked_template_id TEXT,
+      vault_folder_name TEXT,
+      identifier_keywords_json TEXT NOT NULL DEFAULT '[]',
+      cnpj_regex TEXT,
+      competence_regex TEXT,
+      due_date_regex TEXT,
+      amount_regex TEXT,
+      auto_publish_on_high_confidence INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS smart_inbox_items (
+      id TEXT PRIMARY KEY,
+      office_id TEXT NOT NULL DEFAULT 'default',
+      batch_id TEXT NOT NULL,
+      original_filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size INTEGER NOT NULL DEFAULT 0,
+      storage_name TEXT NOT NULL,
+      file_sha256 TEXT NOT NULL,
+      extracted_text_preview TEXT NOT NULL DEFAULT '',
+      matched_model_id TEXT,
+      matched_client_id TEXT,
+      matched_obligation_id TEXT,
+      extracted_cnpj TEXT,
+      extracted_competence TEXT,
+      extracted_due_date TEXT,
+      extracted_amount_cents INTEGER,
+      confidence_score INTEGER NOT NULL DEFAULT 0,
+      signals_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'pending_review',
+      review_note TEXT,
+      uploaded_by TEXT NOT NULL,
+      uploaded_by_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      processed_at TEXT,
+      processed_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_smart_inbox_sha256 ON smart_inbox_items(file_sha256);
+    CREATE INDEX IF NOT EXISTS idx_smart_inbox_status ON smart_inbox_items(status, created_at DESC);
   `);
 
   const ensureColumn = (table: string, column: string, definition: string) => {
@@ -642,6 +691,23 @@ export function initSchema(): void {
   ensureColumn('request_types', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn('requests', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn('obligation_templates', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
+  ensureColumn('obligation_templates', 'delivery_mode', "TEXT NOT NULL DEFAULT 'internal'");
+  ensureColumn('obligation_templates', 'competence_offset', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('obligation_templates', 'target_scope', "TEXT NOT NULL DEFAULT 'by_regime'");
+  ensureColumn('obligation_templates', 'target_client_ids_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('obligation_templates', 'vault_folder_name', 'TEXT');
+  ensureColumn('obligation_templates', 'client_reminder_days_before', 'INTEGER NOT NULL DEFAULT 3');
+  ensureColumn('document_models', 'field_rules_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('document_models', 'sample_filename', 'TEXT');
+  ensureColumn('document_models', 'sample_mime_type', 'TEXT');
+  ensureColumn('document_models', 'sample_storage_name', 'TEXT');
+  ensureColumn('client_obligations', 'document_id', 'TEXT');
+  ensureColumn('client_obligations', 'published_to_client_at', 'TEXT');
+  ensureColumn('client_obligations', 'tax_amount_cents', 'INTEGER');
+  ensureColumn('client_obligations', 'client_paid_at', 'TEXT');
+  ensureColumn('client_obligations', 'payment_receipt_document_id', 'TEXT');
+  ensureColumn('client_obligations', 'completion_note', 'TEXT');
+  ensureColumn('client_obligations', 'rectified_at', 'TEXT');
   ensureColumn('native_forms', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn('email_templates', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
   ensureColumn('documents', 'office_id', "TEXT NOT NULL DEFAULT 'default'");
@@ -663,6 +729,8 @@ export function initSchema(): void {
   ensureColumn('departments', 'color', "TEXT NOT NULL DEFAULT 'amber'");
   ensureColumn('departments', 'sla_target_pct', 'INTEGER NOT NULL DEFAULT 90');
   ensureColumn('employees', 'view_all_scope', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('employees', 'default_start_view', "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn('employees', 'default_fiscal_view', "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn('employees', 'phone', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'role_title', "TEXT NOT NULL DEFAULT 'Analista Contábil'");
   ensureColumn('employees', 'crc_number', 'TEXT');
@@ -1114,6 +1182,8 @@ export interface AuthContext {
   role: UserRole;
   is_manager: boolean;
   view_all_scope: boolean;
+  default_start_view: 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
+  default_fiscal_view: 'auto' | 'calendar' | 'matrix' | 'list';
   employee_id: string | null;
   department_id: string | null;
   client_id: string | null;
@@ -1138,8 +1208,19 @@ export function getAuthContextByUserId(userId: string): AuthContext | null {
   if (!user || user.status !== 'active') return null;
 
   const emp = db
-    .prepare(`SELECT id, department_id, view_all_scope FROM employees WHERE user_id = ? AND active = 1`)
-    .get(user.id) as { id: string; department_id: string | null; view_all_scope: number } | undefined;
+    .prepare(
+      `SELECT id, department_id, view_all_scope, default_start_view, default_fiscal_view
+       FROM employees WHERE user_id = ? AND active = 1`,
+    )
+    .get(user.id) as
+    | {
+        id: string;
+        department_id: string | null;
+        view_all_scope: number;
+        default_start_view?: string | null;
+        default_fiscal_view?: string | null;
+      }
+    | undefined;
 
   const isManager = emp
     ? Boolean(
@@ -1161,6 +1242,20 @@ export function getAuthContextByUserId(userId: string): AuthContext | null {
     role: user.role,
     is_manager: isManager,
     view_all_scope: Boolean(emp?.view_all_scope),
+    default_start_view:
+      emp?.default_start_view === 'dash' ||
+      emp?.default_start_view === 'cal' ||
+      emp?.default_start_view === 'reqs' ||
+      emp?.default_start_view === 'docs' ||
+      emp?.default_start_view === 'clients'
+        ? emp.default_start_view
+        : 'auto',
+    default_fiscal_view:
+      emp?.default_fiscal_view === 'calendar' ||
+      emp?.default_fiscal_view === 'matrix' ||
+      emp?.default_fiscal_view === 'list'
+        ? emp.default_fiscal_view
+        : 'auto',
     employee_id: emp?.id ?? null,
     department_id: emp?.department_id ?? null,
     client_id: cli?.client_id ?? null,
@@ -1328,7 +1423,12 @@ export function getClientPermissions(clientId: string): {
 
 export function syncObligationsForClients(year: number, month1Based: number, clientId?: string): number {
   const templatesRaw = db
-    .prepare(`SELECT id, code, name, due_rule_json, regimes_json, active FROM obligation_templates WHERE active = 1`)
+    .prepare(
+      `SELECT id, code, name, due_rule_json, regimes_json, active,
+              competence_offset, target_scope, target_client_ids_json
+       FROM obligation_templates
+       WHERE active = 1`,
+    )
     .all() as {
     id: string;
     code: string;
@@ -1336,10 +1436,20 @@ export function syncObligationsForClients(year: number, month1Based: number, cli
     due_rule_json: string;
     regimes_json: string;
     active: number;
+    competence_offset: number | null;
+    target_scope: string | null;
+    target_client_ids_json: string | null;
   }[];
 
   const templates: ObligationTemplateRule[] = templatesRaw.map((t) => {
     const rule = JSON.parse(t.due_rule_json);
+    let targetClientIds: string[] = [];
+    try {
+      const parsed = JSON.parse(t.target_client_ids_json || '[]');
+      if (Array.isArray(parsed)) targetClientIds = parsed.map(String);
+    } catch {
+      targetClientIds = [];
+    }
     return {
       id: t.id,
       code: t.code,
@@ -1347,8 +1457,11 @@ export function syncObligationsForClients(year: number, month1Based: number, cli
       day: rule.day,
       frequency: rule.frequency || 'monthly',
       due_months: Array.isArray(rule.months) ? rule.months : undefined,
+      competence_offset: Number(t.competence_offset ?? 0),
       business_day_adjust: rule.business_day_adjust || 'previous',
       regimes: JSON.parse(t.regimes_json) as TaxRegime[],
+      target_scope: t.target_scope === 'selected_clients' ? 'selected_clients' : 'by_regime',
+      target_client_ids: targetClientIds,
       active: Boolean(t.active),
     };
   });
@@ -1410,11 +1523,14 @@ export function runFiscalAutomations(
       `SELECT o.id, o.client_id, COALESCE(NULLIF(c.trade_name, ''), c.legal_name) as client_name,
               c.email as client_email, c.phone as client_phone,
               o.template_id, t.code, t.name, o.competence, o.due_date, o.status,
-              t.department_id, t.reminder_days_before, t.reminder_channels_json, t.auto_task_days_before
+              o.published_to_client_at, o.client_paid_at,
+              t.department_id, t.delivery_mode, t.client_reminder_days_before,
+              t.reminder_days_before, t.reminder_channels_json, t.auto_task_days_before
        FROM client_obligations o
        JOIN clients c ON c.id = o.client_id
        JOIN obligation_templates t ON t.id = o.template_id
-       WHERE c.status = 'active' AND t.active = 1 AND o.status != 'done'`,
+       WHERE c.status = 'active' AND t.active = 1
+         AND (o.status != 'done' OR (t.delivery_mode = 'client_tax' AND o.published_to_client_at IS NOT NULL AND o.client_paid_at IS NULL))`,
     )
     .all() as Record<string, unknown>[];
 
@@ -1429,6 +1545,9 @@ export function runFiscalAutomations(
     } catch {
       channels = ['email', 'whatsapp'];
     }
+    const rawDelivery = String(r.delivery_mode || 'internal');
+    const deliveryMode =
+      rawDelivery === 'client_tax' || rawDelivery === 'client_doc' ? rawDelivery : 'internal';
     return {
       id: String(r.id),
       client_id: String(r.client_id),
@@ -1446,6 +1565,10 @@ export function runFiscalAutomations(
       reminder_days_before: Number(r.reminder_days_before ?? 5),
       reminder_channels: channels,
       auto_task_days_before: Number(r.auto_task_days_before ?? 7),
+      delivery_mode: deliveryMode,
+      published_to_client_at: r.published_to_client_at ? String(r.published_to_client_at) : null,
+      client_paid_at: r.client_paid_at ? String(r.client_paid_at) : null,
+      client_reminder_days_before: Number(r.client_reminder_days_before ?? 3),
     };
   });
 
@@ -1645,6 +1768,65 @@ export function nextProtocol(): string {
   }
 
   return `${year}-${String(seq).padStart(6, '0')}`;
+}
+
+export function ensureClientVaultFolder(
+  clientId: string,
+  folderPath: string | null | undefined,
+  createdBy: string,
+  createdByName: string,
+  clientVisible: boolean,
+  category: string = 'FISCAL',
+): string | null {
+  const cleaned = String(folderPath || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (cleaned.length === 0) return null;
+
+  let parentId: string | null = null;
+  const iso = new Date().toISOString();
+  const visibleFlag = clientVisible ? 1 : 0;
+
+  for (const segment of cleaned) {
+    const existing = (
+      parentId
+        ? db
+            .prepare(
+              `SELECT id FROM documents
+               WHERE client_id = ? AND parent_folder_id = ? AND is_folder = 1 AND lower(name) = lower(?)
+               LIMIT 1`,
+            )
+            .get(clientId, parentId, segment)
+        : db
+            .prepare(
+              `SELECT id FROM documents
+               WHERE client_id = ? AND parent_folder_id IS NULL AND is_folder = 1 AND lower(name) = lower(?)
+               LIMIT 1`,
+            )
+            .get(clientId, segment)
+    ) as { id: string } | undefined;
+
+    if (existing) {
+      parentId = existing.id;
+      if (clientVisible) {
+        db.prepare(`UPDATE documents SET client_visible = 1 WHERE id = ? AND client_visible = 0`).run(
+          existing.id,
+        );
+      }
+    } else {
+      const folderId = newId();
+      db.prepare(
+        `INSERT INTO documents (
+           id, client_id, parent_folder_id, name, mime_type, size, is_folder, client_visible,
+           review_status, category, competence, storage_name, uploaded_by, uploaded_by_name, modified_at
+         ) VALUES (?, ?, ?, ?, 'inode/directory', 0, 1, ?, 'APPROVED', ?, NULL, NULL, ?, ?, ?)`,
+      ).run(folderId, clientId, parentId, segment, visibleFlag, category, createdBy, createdByName, iso);
+      parentId = folderId;
+    }
+  }
+
+  return parentId;
 }
 
 initSchema();

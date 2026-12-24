@@ -1209,8 +1209,12 @@ function populateDemoDataset(): void {
 
     // Obligation Templates
     const insTpl = db.prepare(
-      `INSERT INTO obligation_templates (id, code, name, scope, jurisdiction, department_id, due_rule_json, regimes_json, reminder_days_before, reminder_channels_json, auto_task_days_before, active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      `INSERT INTO obligation_templates (
+         id, code, name, scope, jurisdiction, department_id, due_rule_json, regimes_json,
+         reminder_days_before, reminder_channels_json, auto_task_days_before,
+         delivery_mode, competence_offset, target_scope, target_client_ids_json, vault_folder_name, client_reminder_days_before,
+         active, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     );
     insTpl.run(
       newId(),
@@ -1224,6 +1228,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'client_tax',
+      -1,
+      'by_regime',
+      '[]',
+      'Fiscal / Guias DAS',
+      3,
       iso,
     );
     insTpl.run(
@@ -1238,6 +1248,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1252,6 +1268,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1266,6 +1288,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
     insTpl.run(
@@ -1280,6 +1308,12 @@ function populateDemoDataset(): void {
       5,
       JSON.stringify(['email', 'whatsapp']),
       7,
+      'internal',
+      -1,
+      'by_regime',
+      '[]',
+      null,
+      3,
       iso,
     );
 
@@ -1663,6 +1697,107 @@ function populateDemoDataset(): void {
   syncObligationsForClients(curYear, curMonth);
   const nextMonthDate = new Date(curYear, curMonth, 1);
   syncObligationsForClients(nextMonthDate.getFullYear(), nextMonthDate.getMonth() + 1);
+
+  // Publish one sample DAS guide for Padaria Pão Quente so the Client Portal shows a realistic tax guide
+  db.prepare(
+    `UPDATE client_obligations
+     SET status = 'done', done_at = ?, done_by = 'Marina Souza',
+         document_id = (SELECT id FROM documents WHERE client_id = ? AND name = 'DAS_11-2026.pdf' LIMIT 1),
+         published_to_client_at = ?, tax_amount_cents = 148050,
+         completion_note = 'Guia DAS conferida e disponível para pagamento.'
+     WHERE client_id = ?
+       AND template_id = (SELECT id FROM obligation_templates WHERE code = 'DAS' LIMIT 1)
+       AND id = (
+         SELECT o2.id FROM client_obligations o2
+         JOIN obligation_templates t2 ON t2.id = o2.template_id
+         WHERE o2.client_id = ? AND t2.code = 'DAS'
+         ORDER BY o2.due_date ASC LIMIT 1
+       )`,
+  ).run(iso, c1, iso, c1, c1);
+
+  // Seed starter Document Models (tax guides + DP/accounting documents with item-by-item field rules)
+  const dasTplRow = db
+    .prepare(`SELECT id FROM obligation_templates WHERE code = 'DAS' LIMIT 1`)
+    .get() as { id: string } | undefined;
+  const insModel = db.prepare(
+    `INSERT OR IGNORE INTO document_models (
+       id, code, name, doc_kind, department_id, linked_template_id, vault_folder_name,
+       identifier_keywords_json, field_rules_json, auto_publish_on_high_confidence, active, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+  );
+  insModel.run(
+    newId(),
+    'DAS',
+    'Guia DAS — Simples Nacional',
+    'tax_guide',
+    d1,
+    dasTplRow?.id || null,
+    'Fiscal / Guias DAS',
+    JSON.stringify(['DAS', 'SIMPLES NACIONAL', 'DOCUMENTO DE ARRECADACAO']),
+    JSON.stringify([
+      { id: 'r1', role: 'model_identifier', data_type: 'text', anchor: 'Documento de Arrecadação do Simples Nacional', mask: 'text_contains' },
+      { id: 'r2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ', mask: 'CNPJ_14' },
+      { id: 'r3', role: 'competence', data_type: 'date', anchor: 'Período de Apuração', mask: 'MMMM/AAAA' },
+      { id: 'r4', role: 'due_date', data_type: 'date', anchor: 'Pagar este documento até', mask: 'DD/MM/AAAA' },
+      { id: 'r5', role: 'amount', data_type: 'currency', anchor: 'Valor Total do Documento', mask: 'BRL_CURRENCY' },
+    ]),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'GFD',
+    'Guia GFD — FGTS Digital',
+    'tax_guide',
+    d3,
+    null,
+    'DP / Guias FGTS',
+    JSON.stringify(['GFD', 'FGTS DIGITAL', 'GUIA DO FGTS']),
+    JSON.stringify([
+      { id: 'g1', role: 'model_identifier', data_type: 'text', anchor: 'GFD - Guia do FGTS Digital', mask: 'text_contains' },
+      { id: 'g2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CPF/CNPJ do Empregador', mask: 'CNPJ_ROOT_8' },
+      { id: 'g3', role: 'competence', data_type: 'date', anchor: 'Competência', mask: 'MM/AAAA' },
+      { id: 'g4', role: 'due_date', data_type: 'date', anchor: 'Pagar este documento até', mask: 'DD/MM/AAAA' },
+      { id: 'g5', role: 'amount', data_type: 'currency', anchor: 'Valor a recolher', mask: 'BRL_CURRENCY' },
+    ]),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'HOLERITE',
+    'Contracheques / Holerites Mensais',
+    'payroll_doc',
+    d3,
+    null,
+    'DP / Holerites',
+    JSON.stringify(['HOLERITE', 'CONTRACHEQUE', 'RECIBO DE PAGAMENTO', 'FOLHA MENSAL']),
+    JSON.stringify([
+      { id: 'h1', role: 'model_identifier', data_type: 'text', anchor: 'Declaro ter recebido a importância líquida discriminada neste recibo', mask: 'text_contains' },
+      { id: 'h2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ:', mask: 'CNPJ_14' },
+      { id: 'h3', role: 'competence', data_type: 'date', anchor: 'Folha Mensal', mask: 'MMMM de AAAA' },
+    ]),
+    iso,
+    iso,
+  );
+  insModel.run(
+    newId(),
+    'PONTO',
+    'Espelho / Folha de Ponto Mensal',
+    'payroll_doc',
+    d3,
+    null,
+    'DP / Folha de Ponto',
+    JSON.stringify(['FOLHA DE PONTO', 'ESPELHO DE PONTO', 'CARTAO DE PONTO', 'PONTO']),
+    JSON.stringify([
+      { id: 'p1', role: 'model_identifier', data_type: 'text', anchor: 'FOLHA DE PONTO', mask: 'text_contains' },
+      { id: 'p2', role: 'cnpj_cpf', data_type: 'cnpj_cpf', anchor: 'CNPJ', mask: 'CNPJ_14' },
+      { id: 'p3', role: 'competence', data_type: 'date', anchor: 'Competência', mask: 'MM/AAAA' },
+    ]),
+    iso,
+    iso,
+  );
+
   runFiscalAutomations('system', 'Automação Fiscal');
 }
 
@@ -1981,6 +2116,8 @@ export function clearDatabaseForProduction(): void {
     db.prepare(`DELETE FROM email_templates`).run();
     db.prepare(`DELETE FROM fiscal_tasks`).run();
     db.prepare(`DELETE FROM obligation_reminders`).run();
+    db.prepare(`DELETE FROM smart_inbox_items`).run();
+    db.prepare(`DELETE FROM document_models`).run();
     db.prepare(`DELETE FROM client_obligations`).run();
     db.prepare(`DELETE FROM obligation_templates`).run();
     db.prepare(`DELETE FROM document_pendencies`).run();

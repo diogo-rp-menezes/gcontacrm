@@ -8,12 +8,20 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  FileCode2,
   FileSpreadsheet,
+  FileText,
   Grid3X3,
+  Inbox,
   List,
+  Lock,
   Mail,
+  Paperclip,
+  Pencil,
   Play,
   Plus,
+  Receipt,
+  RefreshCw,
   RotateCcw,
   Search,
 } from 'lucide-react';
@@ -22,6 +30,7 @@ import {
   filterByDepartment,
   getDefaultDepartmentFilter,
   isScopedEmployee,
+  resolveDefaultFiscalView,
 } from '../lib/domain';
 import {
   buildMonthlyCalendarGrid,
@@ -43,11 +52,14 @@ import {
   BulkObligationAction,
   Client,
   Department,
+  DocumentModel,
   Employee,
   FiscalTask,
   Obligation,
+  ObligationDeliveryMode,
   ObligationReminder,
   ObligationTemplate,
+  SmartInboxItem,
   TAX_SCOPE_LABELS,
   TaxCalendarScope,
   UserProfile,
@@ -55,27 +67,51 @@ import {
 import { FiscalBulkBar } from './FiscalBulkBar';
 import { FiscalMatrixView } from './FiscalMatrixView';
 import { FiscalMonthCalendar } from './FiscalMonthCalendar';
+import { DocumentModelsPanel } from './fiscal/DocumentModelsPanel';
+import { ObligationExecuteModal } from './fiscal/ObligationExecuteModal';
+import { ObligationRuleModal } from './fiscal/ObligationRuleModal';
+import { SmartInboxPanel } from './fiscal/SmartInboxPanel';
 
 export const FiscalCalendarView: React.FC<{
   currentUser: UserProfile;
+  clients?: Client[];
+  departments?: Department[];
   departmentFilter?: string;
   onChangeDepartmentFilter?: (deptId: string) => void;
-}> = ({ currentUser, departmentFilter, onChangeDepartmentFilter }) => {
+  onToast?: (msg: string) => void;
+}> = ({
+  currentUser,
+  clients: propClients,
+  departments: propDepartments,
+  departmentFilter,
+  onChangeDepartmentFilter,
+  onToast,
+}) => {
   const [obligations, setObligations] = useState<Obligation[]>([]);
   const [templates, setTemplates] = useState<ObligationTemplate[]>([]);
   const [reminders, setReminders] = useState<ObligationReminder[]>([]);
   const [tasks, setTasks] = useState<FiscalTask[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [departments, setDepartments] = useState<Department[]>([]);
+  const [clients, setClients] = useState<Client[]>(propClients || []);
+  const [departments, setDepartments] = useState<Department[]>(propDepartments || []);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [docModels, setDocModels] = useState<DocumentModel[]>([]);
+  const [smartInboxItems, setSmartInboxItems] = useState<SmartInboxItem[]>([]);
 
   const competenceOptions = useMemo(() => getCompetenceOptions(), []);
   const [competence, setCompetence] = useState<string>(() => getCurrentCompetence());
-  const [activeTab, setActiveTab] = useState<'obligations' | 'tasks' | 'reminders' | 'templates'>('obligations');
-  const [viewMode, setViewMode] = useState<FiscalViewMode>('matrix');
+  const [activeTab, setActiveTab] = useState<
+    'obligations' | 'tasks' | 'reminders' | 'templates' | 'inbox' | 'models'
+  >('obligations');
+  const [viewMode, setViewMode] = useState<FiscalViewMode>(() =>
+    resolveDefaultFiscalView(currentUser),
+  );
   const [statusFilter, setStatusFilter] = useState<FiscalStatusFilter>('ALL');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | TaxCalendarScope>('ALL');
+  const [deliveryModeFilter, setDeliveryModeFilter] = useState<'ALL' | ObligationDeliveryMode>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showRuleModal, setShowRuleModal] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<ObligationTemplate | null>(null);
+  const [executeTarget, setExecuteTarget] = useState<Obligation | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [activeObligationId, setActiveObligationId] = useState<string | null>(null);
@@ -109,6 +145,10 @@ export const FiscalCalendarView: React.FC<{
   );
 
   useEffect(() => {
+    setViewMode(resolveDefaultFiscalView(currentUser));
+  }, [currentUser.user_id, currentUser.role, currentUser.is_manager, currentUser.default_fiscal_view]);
+
+  useEffect(() => {
     if (departmentFilter !== undefined) {
       setLocalDeptFilter(departmentFilter);
     } else {
@@ -126,7 +166,7 @@ export const FiscalCalendarView: React.FC<{
     setLoading(true);
     try {
       const [obList, tplList, remList, taskList, deptList, empList] = await Promise.all([
-        api.listObligations(competence),
+        api.listObligations(undefined, undefined, competence),
         api.listObligationTemplates(),
         api.listObligationReminders(),
         api.listFiscalTasks(),
@@ -139,7 +179,7 @@ export const FiscalCalendarView: React.FC<{
       setTasks(taskList);
       setDepartments(deptList);
       setEmployees(empList);
-      setCalendarMonthKey(resolveDefaultCalendarMonth(competence, obList));
+      setCalendarMonthKey(competence);
       setSelectedCalendarDate(null);
       if (deptList.length > 0 && !tplDeptId) {
         const preferred =
@@ -150,8 +190,14 @@ export const FiscalCalendarView: React.FC<{
       }
 
       if (!isClient) {
-        const clRes = await api.listClients();
+        const [clRes, modelsRes, inboxRes] = await Promise.all([
+          api.listClients(),
+          api.listDocumentModels().catch(() => [] as DocumentModel[]),
+          api.listSmartInbox().catch(() => [] as SmartInboxItem[]),
+        ]);
         setClients(clRes.data || []);
+        setDocModels(modelsRes);
+        setSmartInboxItems(inboxRes);
       }
     } catch (err) {
       setFeedback({
@@ -198,6 +244,19 @@ export const FiscalCalendarView: React.FC<{
     [visibleObligations, todayIso],
   );
 
+  const deliveryModeCounts = useMemo(() => {
+    let internal = 0;
+    let clientTax = 0;
+    let clientDoc = 0;
+    for (const o of visibleObligations) {
+      const m = o.delivery_mode || 'internal';
+      if (m === 'client_tax') clientTax += 1;
+      else if (m === 'client_doc') clientDoc += 1;
+      else internal += 1;
+    }
+    return { all: visibleObligations.length, internal, client_tax: clientTax, client_doc: clientDoc };
+  }, [visibleObligations]);
+
   const filteredObligations = useMemo(
     () =>
       filterObligations(visibleObligations, {
@@ -205,8 +264,11 @@ export const FiscalCalendarView: React.FC<{
         scopeFilter,
         search: searchQuery,
         todayIso,
+      }).filter((o) => {
+        if (deliveryModeFilter === 'ALL') return true;
+        return (o.delivery_mode || 'internal') === deliveryModeFilter;
       }),
-    [visibleObligations, statusFilter, scopeFilter, searchQuery, todayIso],
+    [visibleObligations, statusFilter, scopeFilter, deliveryModeFilter, searchQuery, todayIso],
   );
 
   useEffect(() => {
@@ -312,19 +374,25 @@ export const FiscalCalendarView: React.FC<{
   };
 
   const handleGenerateCompetence = async () => {
+    setRunningAuto(true);
+    setFeedback(null);
     try {
       const res = await api.generateObligations(competence);
       await loadFiscalData();
       const createdCount = res.created ?? 0;
+      const remindersCount = res.reminders_created ?? 0;
+      const tasksCount = res.tasks_created ?? 0;
       setFeedback({
         type: 'success',
-        message: `Competência ${res.competence} processada: ${createdCount} obrigação(ões) e ${res.tasks_created ?? 0} tarefa(s) gerada(s).`,
+        message: `Mês ${res.competence} sincronizado: ${createdCount} nova(s) rotina(s), ${remindersCount} lembrete(s) disparado(s) e ${tasksCount} tarefa(s) atualizada(s).`,
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof ApiError ? err.detail : 'Erro ao gerar obrigações da competência.',
+        message: err instanceof ApiError ? err.detail : 'Erro ao sincronizar rotinas do mês.',
       });
+    } finally {
+      setRunningAuto(false);
     }
   };
 
@@ -469,21 +537,25 @@ export const FiscalCalendarView: React.FC<{
             <>
               <button
                 type="button"
-                onClick={handleGenerateCompetence}
-                className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => {
+                  setEditingTemplate(null);
+                  setShowRuleModal(true);
+                }}
+                className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Gerar Competência</span>
+                <span>Nova Regra / Tarefa</span>
               </button>
 
               <button
                 type="button"
-                onClick={handleRunAutomations}
+                onClick={handleGenerateCompetence}
                 disabled={runningAuto}
+                title="Gera obrigações pendentes das regras ativas para o mês selecionado e dispara avisos de vencimento."
                 className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
               >
-                <Play className="w-3.5 h-3.5" />
-                <span>{runningAuto ? 'Executando...' : 'Executar Régua'}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${runningAuto ? 'animate-spin' : ''}`} />
+                <span>{runningAuto ? 'Sincronizando...' : 'Sincronizar Mês'}</span>
               </button>
             </>
           )}
@@ -576,74 +648,7 @@ export const FiscalCalendarView: React.FC<{
         </div>
       )}
 
-      {/* Main Module Tabs */}
-      <div
-        role="tablist"
-        aria-label="Abas da Agenda Fiscal"
-        className="border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-4 text-xs font-semibold"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'obligations'}
-          onClick={() => setActiveTab('obligations')}
-          className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-            activeTab === 'obligations'
-              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          <span>Obrigações ({visibleObligations.length})</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'tasks'}
-          onClick={() => setActiveTab('tasks')}
-          className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-            activeTab === 'tasks'
-              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <ClipboardCheck className="w-4 h-4" />
-          <span>Tarefas da Equipe ({visibleTasks.length})</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'reminders'}
-          onClick={() => setActiveTab('reminders')}
-          className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-            activeTab === 'reminders'
-              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-          }`}
-        >
-          <BellRing className="w-4 h-4" />
-          <span>Alertas & Lembretes ({visibleReminders.length})</span>
-        </button>
-
-        {!isClient && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'templates'}
-            onClick={() => setActiveTab('templates')}
-            className={`pb-3 border-b-2 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-              activeTab === 'templates'
-                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Regras & Templates ({visibleTemplates.length})</span>
-          </button>
-        )}
-      </div>
+      {/* Clean single-purpose execution workspace (no redundant tabs) */}
 
       {/* Tab Views */}
       {activeTab === 'obligations' && (
@@ -731,6 +736,53 @@ export const FiscalCalendarView: React.FC<{
                 </select>
               </div>
             </div>
+
+            {/* Delivery Mode / Visibility Pills (Escritório × Cliente) */}
+            {!isClient && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'ALL' as const, label: 'Todas', count: deliveryModeCounts.all, icon: null },
+                    {
+                      id: 'internal' as const,
+                      label: '100% Interno',
+                      count: deliveryModeCounts.internal,
+                      icon: <Lock className="w-3 h-3 text-amber-500" />,
+                    },
+                    {
+                      id: 'client_tax' as const,
+                      label: 'Guias p/ Cliente',
+                      count: deliveryModeCounts.client_tax,
+                      icon: <Receipt className="w-3 h-3 text-emerald-500" />,
+                    },
+                    {
+                      id: 'client_doc' as const,
+                      label: 'Docs p/ Cliente',
+                      count: deliveryModeCounts.client_doc,
+                      icon: <FileText className="w-3 h-3 text-sky-500" />,
+                    },
+                  ]
+                ).map((pill) => {
+                  const active = deliveryModeFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setDeliveryModeFilter(pill.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-slate-900 dark:bg-amber-600 text-white border-slate-900 dark:border-amber-500 shadow-sm'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      {pill.icon}
+                      <span>{pill.label}</span>
+                      <span className="font-mono text-[11px] opacity-80">({pill.count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Status Filter Bar + Quick Select Open */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -840,6 +892,7 @@ export const FiscalCalendarView: React.FC<{
               }
               onStatusChange={(ob, next) => void handleStatusChange(ob, next)}
               onSendReminder={(ob) => void handleSendManualReminder(ob)}
+              onExecute={(ob) => setExecuteTarget(ob)}
             />
           ) : (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
@@ -880,6 +933,26 @@ export const FiscalCalendarView: React.FC<{
                               <span className="font-semibold text-sm text-slate-900 dark:text-white">
                                 {ob.name}
                               </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 ${
+                                  ob.delivery_mode === 'client_tax'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : ob.delivery_mode === 'client_doc'
+                                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                      : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {ob.delivery_mode === 'client_tax'
+                                  ? 'Guia Cliente'
+                                  : ob.delivery_mode === 'client_doc'
+                                    ? 'Doc Cliente'
+                                    : 'Interno'}
+                              </span>
+                              {ob.client_paid_at && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                                  Pago pelo Cliente
+                                </span>
+                              )}
                               <span aria-hidden="true" className="text-slate-400">
                                 ·
                               </span>
@@ -937,6 +1010,32 @@ export const FiscalCalendarView: React.FC<{
 
                         {!isClient && (
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setExecuteTarget(ob)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                                ob.published_to_client_at
+                                  ? 'border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                                  : ob.delivery_mode === 'client_tax' || ob.delivery_mode === 'client_doc'
+                                    ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                    : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {ob.published_to_client_at ? (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              ) : (
+                                <Paperclip className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {ob.published_to_client_at
+                                  ? 'Retificar'
+                                  : ob.delivery_mode === 'client_tax' || ob.delivery_mode === 'client_doc'
+                                    ? 'Anexar & Enviar'
+                                    : 'Executar / Recibo'}
+                              </span>
+                            </button>
+
                             {ob.status !== 'done' && (
                               <>
                                 <button
@@ -1177,19 +1276,119 @@ export const FiscalCalendarView: React.FC<{
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800">
             {visibleTemplates.map((tpl) => (
-              <div key={tpl.id} className="p-4 flex items-center justify-between text-xs">
-                <div>
-                  <span className="font-mono font-bold text-amber-600">{tpl.code}</span> —{' '}
-                  <strong className="text-slate-900 dark:text-white">{tpl.name}</strong>
-                  <div className="text-slate-500 mt-0.5">
-                    Vence todo dia <strong>{tpl.due_rule?.day ?? 20}</strong> • Regimes:{' '}
-                    {(tpl.regimes || []).join(', ')}
+              <div key={tpl.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-amber-600">{tpl.code}</span>
+                    <strong className="text-slate-900 dark:text-white">{tpl.name}</strong>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        tpl.delivery_mode === 'client_tax'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : tpl.delivery_mode === 'client_doc'
+                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {tpl.delivery_mode === 'client_tax'
+                        ? 'Guia p/ Cliente'
+                        : tpl.delivery_mode === 'client_doc'
+                          ? 'Doc p/ Cliente'
+                          : '100% Interno'}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono uppercase text-slate-600 dark:text-slate-300">
+                      {tpl.frequency === 'quarterly'
+                        ? 'Trimestral'
+                        : tpl.frequency === 'yearly'
+                          ? 'Anual'
+                          : tpl.frequency === 'once'
+                            ? 'Única'
+                            : 'Mensal'}
+                    </span>
+                  </div>
+                  <div className="text-slate-500">
+                    Vence dia <strong>{tpl.due_rule?.day ?? 20}</strong> •{' '}
+                    {tpl.target_scope === 'selected_clients'
+                      ? `${(tpl.target_client_ids || []).length} cliente(s) selecionado(s)`
+                      : `Regimes: ${(tpl.regimes || []).join(', ') || '—'}`}
+                    {tpl.vault_folder_name ? ` • Cofre: ${tpl.vault_folder_name}` : ''}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTemplate(tpl);
+                    setShowRuleModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Editar Regra
+                </button>
               </div>
             ))}
           </div>
         </div>
+      )}
+
+      {activeTab === 'inbox' && !isClient && (
+        <SmartInboxPanel
+          items={smartInboxItems}
+          models={docModels}
+          clients={clients}
+          onRefresh={loadFiscalData}
+          onNotify={(type, message) => {
+            setFeedback({ type, message });
+            onToast?.(message);
+          }}
+        />
+      )}
+
+      {activeTab === 'models' && !isClient && (
+        <DocumentModelsPanel
+          models={docModels}
+          templates={templates}
+          departments={departments}
+          canDelete={currentUser.role === 'admin' || currentUser.is_manager}
+          onRefresh={loadFiscalData}
+          onNotify={(type, message) => {
+            setFeedback({ type, message });
+            onToast?.(message);
+          }}
+        />
+      )}
+
+      {showRuleModal && !isClient && (
+        <ObligationRuleModal
+          clients={clients}
+          departments={departments}
+          editingTemplate={editingTemplate}
+          onClose={() => {
+            setShowRuleModal(false);
+            setEditingTemplate(null);
+          }}
+          onSaved={(msg) => {
+            setShowRuleModal(false);
+            setEditingTemplate(null);
+            setFeedback({ type: 'success', message: msg });
+            onToast?.(msg);
+            void loadFiscalData();
+          }}
+        />
+      )}
+
+      {executeTarget && !isClient && (
+        <ObligationExecuteModal
+          obligation={executeTarget}
+          onClose={() => setExecuteTarget(null)}
+          onExecuted={(updated, msg) => {
+            setObligations((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+            setExecuteTarget(null);
+            setFeedback({ type: 'success', message: msg });
+            onToast?.(msg);
+            void loadFiscalData();
+          }}
+        />
       )}
     </div>
   );

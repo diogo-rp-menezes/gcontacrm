@@ -3,8 +3,10 @@ import type {
   DocumentType,
   FormSubmissionAnswer,
   NativeFormQuestion,
+  ObligationDeliveryMode,
   ObligationFrequency,
   ObligationStatus,
+  ObligationTargetScope,
   RequestStatus,
   RequestTypeField,
   SlaStatus,
@@ -482,15 +484,35 @@ export interface ObligationTemplateRule {
   day: number;
   frequency?: ObligationFrequency;
   due_months?: number[];
+  competence_offset?: number;
   business_day_adjust: BusinessDayAdjust;
   regimes: TaxRegime[];
+  target_scope?: ObligationTargetScope;
+  target_client_ids?: string[];
   active: boolean;
+}
+
+export function computeCompetenceForDueMonth(
+  year: number,
+  month1Based: number,
+  competenceOffset = 0,
+): string {
+  if (competenceOffset === -12) {
+    return `${year - 1}`;
+  }
+  if (competenceOffset === -1) {
+    const prevMonth = month1Based === 1 ? 12 : month1Based - 1;
+    const prevYear = month1Based === 1 ? year - 1 : year;
+    return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  }
+  return `${year}-${String(month1Based).padStart(2, '0')}`;
 }
 
 export function isObligationDueInMonth(
   tpl: Pick<ObligationTemplateRule, 'frequency' | 'due_months'>,
   month1Based: number,
 ): boolean {
+  if (tpl.frequency === 'once') return false;
   if (Array.isArray(tpl.due_months) && tpl.due_months.length > 0) {
     return tpl.due_months.includes(month1Based);
   }
@@ -504,6 +526,17 @@ export function isObligationDueInMonth(
   return true;
 }
 
+export function doesTemplateApplyToClient(
+  tpl: Pick<ObligationTemplateRule, 'regimes' | 'target_scope' | 'target_client_ids'>,
+  clientId: string,
+  taxRegime: TaxRegime,
+): boolean {
+  if (tpl.target_scope === 'selected_clients') {
+    return Array.isArray(tpl.target_client_ids) && tpl.target_client_ids.includes(clientId);
+  }
+  return tpl.regimes.includes(taxRegime);
+}
+
 export function generateObligationsForClient(params: {
   clientId: string;
   taxRegime: TaxRegime;
@@ -512,21 +545,20 @@ export function generateObligationsForClient(params: {
   month1Based: number;
   extraHolidays?: ReadonlySet<string>;
 }): { template_id: string; code: string; name: string; competence: string; due_date: string }[] {
-  const { taxRegime, templates, year, month1Based, extraHolidays } = params;
-  const competence = `${year}-${String(month1Based).padStart(2, '0')}`;
+  const { clientId, taxRegime, templates, year, month1Based, extraHolidays } = params;
 
   return templates
     .filter(
       (tpl) =>
         tpl.active &&
-        tpl.regimes.includes(taxRegime) &&
+        doesTemplateApplyToClient(tpl, clientId, taxRegime) &&
         isObligationDueInMonth(tpl, month1Based),
     )
     .map((tpl) => ({
       template_id: tpl.id,
       code: tpl.code,
       name: tpl.name,
-      competence,
+      competence: computeCompetenceForDueMonth(year, month1Based, tpl.competence_offset ?? 0),
       due_date: computeObligationDueDate(
         year,
         month1Based,
@@ -629,6 +661,10 @@ export interface AutomationObligationInput {
   reminder_days_before: number;
   reminder_channels: ('email' | 'whatsapp')[];
   auto_task_days_before: number;
+  delivery_mode?: ObligationDeliveryMode;
+  published_to_client_at?: string | null;
+  client_paid_at?: string | null;
+  client_reminder_days_before?: number;
 }
 
 export interface PlannedReminder {
@@ -675,10 +711,25 @@ export function evaluateDeadlineAutomations(params: {
   const seenTask = new Set(existingTaskObligationIds);
 
   for (const ob of obligations) {
-    if (ob.status === 'done') continue;
     const daysRemaining = daysUntilDate(ob.due_date, todayIso);
 
-    if (daysRemaining <= ob.reminder_days_before) {
+    // Stage 2 (Client Reminder):
+    // - Legacy (delivery_mode undefined): keep existing behavior for pending obligations.
+    // - 'internal' / 'client_doc': never send overdue payment reminders to clients.
+    // - 'client_tax': only remind client after guide is published and while unpaid.
+    let shouldRemindClient = false;
+    let effectiveTriggerDays = ob.reminder_days_before;
+    if (ob.delivery_mode === undefined) {
+      shouldRemindClient = ob.status !== 'done' && daysRemaining <= ob.reminder_days_before;
+    } else if (ob.delivery_mode === 'client_tax') {
+      effectiveTriggerDays = ob.client_reminder_days_before ?? ob.reminder_days_before;
+      shouldRemindClient =
+        Boolean(ob.published_to_client_at) &&
+        !ob.client_paid_at &&
+        daysRemaining <= effectiveTriggerDays;
+    }
+
+    if (shouldRemindClient) {
       for (const channel of ob.reminder_channels) {
         const key = `${ob.id}:${channel}`;
         if (seenRem.has(key)) continue;
@@ -700,10 +751,13 @@ export function evaluateDeadlineAutomations(params: {
             dueDateIso: ob.due_date,
             daysRemaining,
           }),
-          trigger_days_before: ob.reminder_days_before,
+          trigger_days_before: effectiveTriggerDays,
         });
       }
     }
+
+    // Stage 1 (Internal Production Task): only for obligations not yet completed by office
+    if (ob.status === 'done') continue;
 
     if (daysRemaining <= ob.auto_task_days_before && !seenTask.has(ob.id)) {
       seenTask.add(ob.id);
@@ -1269,4 +1323,48 @@ export function filterClientsByDepartment<
     Array.isArray(c.assignments) &&
     c.assignments.some((a) => a.department_id === departmentFilter),
   );
+}
+
+/**
+ * Resolves the default landing screen for a user on login / root visit.
+ * - Client users always land on the unified Client Portal ('dash').
+ * - Office users respect explicit `default_start_view` if configured.
+ * - Under 'auto': admins and department managers land on 'dash' (Painel Operacional),
+ *   while analysts ('employee' without manager role) land directly on 'cal' (Agenda Fiscal).
+ */
+export function resolveDefaultStartView(user: {
+  role?: string;
+  is_manager?: boolean;
+  default_start_view?: string | null;
+}): 'dash' | 'cal' | 'reqs' | 'docs' | 'clients' {
+  if (user.role === 'client_user') return 'dash';
+  const pref = user.default_start_view;
+  if (pref === 'dash' || pref === 'cal' || pref === 'reqs' || pref === 'docs' || pref === 'clients') {
+    return pref;
+  }
+  if (user.role === 'employee' && !user.is_manager) {
+    return 'cal';
+  }
+  return 'dash';
+}
+
+/**
+ * Resolves the default view mode inside Agenda Fiscal ('calendar' | 'matrix' | 'list').
+ * - Respects explicit `default_fiscal_view` when configured.
+ * - Under 'auto': analysts default to 'calendar' (daily/weekly due-date focus),
+ *   while admins/managers default to 'matrix'.
+ */
+export function resolveDefaultFiscalView(user: {
+  role?: string;
+  is_manager?: boolean;
+  default_fiscal_view?: string | null;
+}): 'calendar' | 'matrix' | 'list' {
+  const pref = user.default_fiscal_view;
+  if (pref === 'calendar' || pref === 'matrix' || pref === 'list') {
+    return pref;
+  }
+  if (user.role === 'employee' && !user.is_manager) {
+    return 'calendar';
+  }
+  return 'matrix';
 }

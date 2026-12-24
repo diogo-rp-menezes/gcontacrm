@@ -1,20 +1,26 @@
-# ContaCRM — Gestão Contábil e Portal do Cliente
+# ContaCRM — Gestão Contábil, Automação Fiscal e Portal do Cliente
 
-Sistema de CRM operacional para escritórios de contabilidade com **Portal do Cliente**, **Cofre Digital de Documentos** com controle granular de permissões e triagem, **Solicitações de Serviços com SLA**, **Chat e Videoconferência WebRTC em tempo real**, **Formulários Nativos** e **Calendário/Automação de Obrigações Fiscais**.
+Sistema de CRM operacional **Enterprise** para escritórios de contabilidade com **Portal do Cliente unificado**, **Cofre Digital de Documentos**, **Solicitações com SLA e Chat/Videoconferência WebRTC**, **Agenda Fiscal em 3 Níveis de Visibilidade**, **Caixa de Entrada Inteligente (PDF + SHA-256)**, **Modelos de Documentos configuráveis** e **Versão Mobile-First PWA** focada em interação rápida escritório ↔ cliente.
 
 ## Arquitetura 100% Nativa
 
-- **Backend**: Node.js + Express 4 + WebSocket (`ws`) + SQLite (`better-sqlite3` em modo WAL, 36 tabelas).
-- **Frontend**: React 19 + Vite + Tailwind CSS v4 + Recharts + Dedicated Web Worker + Service Worker.
+- **Backend**: Node.js + Express 4 + WebSocket (`ws`) + SQLite (`better-sqlite3` em modo WAL, **38 tabelas**).
+- **Frontend**: React 19 + Vite 8 + Tailwind CSS v4 + Recharts + Dedicated Web Worker + Service Worker (`public/push-sw.js`) + PWA (`public/manifest.webmanifest`).
+- **Motor de Documentos & Automação Fiscal**: Leitura nativa de PDFs reais (fontes CID/ToUnicode da Caixa FGTS Digital, Receita Federal DARF/DAS e sistemas de folha) com **`pdfjs-dist`**, anti-duplicidade **SHA-256**, casamento por CNPJ completo/alfanumérico RFB 2026 e **CNPJ Raiz (8 dígitos)**, e régua preventiva em **2 estágios**.
 - **Segurança**: Senhas `scrypt`, 2FA TOTP RFC 6238 com QR Code local, JWT HS256 (15 min) + Refresh Token rotativo (7 dias) com gestão de sessões, `helmet`, `express-rate-limit`, filtro de uploads Multer, criptografia `AES-256-GCM` em repouso (`totp_secret` e `smtp_pass`) e `audit_logs` imutável via triggers SQLite.
-- **Subsistemas Nativos**: Relatórios PDF 1.4, feeds iCalendar RFC 5545 (`VEVENT`/`VTODO`), SMTP + Caixa de Saída local, Scheduler interno de rotinas fiscais/SLA e Web Push RFC 8030/8291 (VAPID).
+- **Subsistemas Nativos**: Relatórios PDF 1.4, feeds iCalendar RFC 5545 (`VEVENT`/`VTODO`), SMTP + Caixa de Saída local, Scheduler interno de rotinas fiscais/SLA, Web Push RFC 8030/8291 (VAPID) e Blueprint de deploy gratuito no Render (`render.yaml`).
 
 ## Documentação Completa
 
-Consulte o índice detalhado em [docs/README.md](./docs/README.md):
+Consulte o índice completo em [docs/README.md](./docs/README.md):
+- **[Manual do Usuário e Roteiro de Validação (8 Cenários Reais)](./docs/manual-usuario/README.md)**
 - [01 — Documentação Técnica e Arquitetural](./docs/01-DOCUMENTACAO-TECNICA.md)
 - [02 — Documentação Funcional e Regras de Negócio](./docs/02-DOCUMENTACAO-FUNCIONAL.md)
-- [03 — Análise Crítica, Pontos Fortes e Roadmap](./docs/03-ANALISE-CRITICA-E-MELHORIAS.md)
+- [03 — Evolução Histórica, Análise Crítica e Roadmap](./docs/03-ANALISE-CRITICA-E-MELHORIAS.md)
+- [04 — Manual Passo a Passo de Testes Funcionais e Técnicos](./docs/04-MANUAL-DE-TESTES-PASSO-A-PASSO.md)
+- [05 — Agenda Fiscal (3 Níveis), Modelos de Documentos e Caixa de Entrada](./docs/05-AGENDA-FISCAL-MODELOS-E-CAIXA-DE-ENTRADA.md)
+- [06 — Versão Mobile-First PWA e Deploy Gratuito no Render](./docs/06-MOBILE-PWA-E-DEPLOY-RENDER.md)
+- [Arquivo Histórico / Documentos Legados (`docs/legacy/`)](./docs/legacy/README.md)
 
 ## Execução Local
 
@@ -44,7 +50,7 @@ npm run db:seed      # Popular dados fictícios de demonstração (bloqueado em 
 npm run db:reset     # Limpar todos os dados e deixar o banco pronto para Configuração Inicial
 npm run db:pg-schema # Exportar DDL PostgreSQL 15+ a partir do schema canônico
 npm run lint         # Verificação de tipos TypeScript (tsc --noEmit)
-npm test             # Suíte completa (domínio + E2E + hardening)
+npm test             # Suíte completa (domínio + fiscal + matcher + E2E + hardening)
 npm run build        # Build de produção do frontend em dist/
 npm start            # Iniciar servidor (em produção defina NODE_ENV=production e JWT_SECRET)
 npm run clean        # Remover artefatos de build (multiplataforma)

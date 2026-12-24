@@ -177,7 +177,33 @@ Abra um terminal PowerShell na raiz do projeto (`c:\Users\diogo\Desktop\remix-co
 
 ---
 
-## 10. Checklist Técnico Final (Produção & Deploy)
+## 10. Agenda Fiscal (3 Níveis), Modelos de Documentos, Caixa de Entrada e Mobile PWA
+
+- [ ] **Tela Inicial Parametrizável (Analista vs. Gestor)**:
+  - Alterne para **Carlos Lima (Analista Fiscal)** e confirme que o sistema abre direto na **Agenda Fiscal** no modo **Calendário Mensal**.
+  - Alterne para **Marina Souza (Admin)** e confirme que abre no **Painel Operacional**.
+  - Em **Equipe e CRC**, edite um colaborador e teste alterar **Tela Inicial ao Entrar** e **Visualização Padrão da Agenda**.
+- [ ] **Agenda Fiscal — Mês de Vencimento (`due_month`), 3 Níveis e `Sincronizar Mês`**:
+  - Selecione `12/2026 (Dez)` no topo e confirme que o Calendário exibe **Dezembro de 2026** (tudo que vence no mês corrente).
+  - Filtre pelas pílulas `100% Interno`, `Guias p/ Cliente` e `Docs p/ Cliente`.
+  - Clique em **+ Nova Regra / Tarefa** → crie uma **Tarefa Única** com arquivo anexado e verifique a criação automática na pasta do Cofre.
+  - Clique em **Sincronizar Mês** e confirme que o banner mostra números reais (sem `undefined`) e **não** altera/reabre rotinas já concluídas.
+- [ ] **Regras Fiscais & Modelos (Visualizador de PDF + Regras Item a Item)**:
+  - Acesse **Gestão & Configurações → Regras Fiscais & Modelos → Modelos de Documentos**.
+  - Abra **Editar & Testar PDF** em `GFD`, suba um PDF real da Guia do FGTS Digital, verifique a pré-visualização do PDF + aba **Texto Extraído** + extração automática de **CNPJ Raiz (8 dígitos)**, **Competência**, **Vencimento** e **Valor**.
+  - Salve o modelo, feche e reabra: confirme que **as regras e o PDF de exemplo permanecem persistidos**.
+- [ ] **Caixa de Entrada Inteligente em Lote**:
+  - Acesse **Operação Diária → Caixa de Entrada**, suba múltiplos PDFs (DARF, GFD, Holerites), verifique o score de confiança e suba o mesmo arquivo novamente para validar o alerta de **Duplicata SHA-256**.
+  - Aprove em lote (`Aprovar & Enviar`) e confirme que a guia aparece no **Portal do Cliente** em **Impostos & Guias** (`Baixar PDF`, `Marcar Pago`, `Comprovante`) e na pasta correta do **Cofre** (sem poluir a Triagem).
+- [ ] **Cofre do Cliente sem Vazamentos**:
+  - Entre como **Padaria Pão Quente** (`contato@paoquente.com`).
+  - Confirme que não existe aba `Agenda Fiscal` no menu lateral, que o **Cofre de Documentos** abre direto nas **Pastas do Cofre** (sem `Fila de Triagem` nem `Pendências por Cliente`) e que rotinas `100% Interno` não aparecem em nenhum lugar do portal.
+- [ ] **Versão Mobile-First PWA**:
+  - Redimensione o navegador para largura mobile (`< 1024px`) ou acesse pelo celular: verifique a barra inferior fixa, a caixa de entrada rápida de **Solicitações** e o chat com respostas rápidas.
+
+---
+
+## 11. Checklist Técnico Final (Produção & Deploy)
 
 - [ ] **Healthcheck**: Com o servidor rodando, acesse `http://localhost:3000/api/v1/health` e confirme retorno `200 OK` com `status: "ok"` e `storage_driver: "local"`.
 - [ ] **Exportar Schema PostgreSQL** (opcional):
