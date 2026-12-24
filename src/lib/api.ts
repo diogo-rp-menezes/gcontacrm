@@ -1269,16 +1269,22 @@ export const api = {
     }),
 
   // --- FISCAL CALENDAR, OBLIGATIONS & TASKS ---
-  listObligations: (competence?: string, client_id?: string) => {
+  listObligations: (competence?: string, client_id?: string, due_month?: string) => {
     const qs = new URLSearchParams();
     if (competence) qs.set('competence', competence);
     if (client_id) qs.set('client_id', client_id);
+    if (due_month) qs.set('due_month', due_month);
     const query = qs.toString();
     return rawList<Obligation>(`/obligations${query ? `?${query}` : ''}`);
   },
 
   generateObligations: (competence: string) =>
-    rawRequest<{ competence: string; created: number; tasks_created: number }>('/obligations/generate', {
+    rawRequest<{
+      competence: string;
+      created: number;
+      reminders_created?: number;
+      tasks_created: number;
+    }>('/obligations/generate', {
       method: 'POST',
       body: JSON.stringify({ competence }),
     }),

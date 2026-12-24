@@ -2200,6 +2200,7 @@ officeRouter.get('/obligations', requireAuth, (req: AuthedRequest, res) => {
 
   const clientIdFilter = req.query.client_id ? String(req.query.client_id) : '';
   const competenceFilter = req.query.competence ? String(req.query.competence) : '';
+  const dueMonthFilter = req.query.due_month ? String(req.query.due_month).slice(0, 7) : '';
   const statusFilter = req.query.status ? String(req.query.status) : '';
 
   const rows = db
@@ -2222,6 +2223,7 @@ officeRouter.get('/obligations', requireAuth, (req: AuthedRequest, res) => {
     .filter((o) => {
       if (clientIdFilter && o.client_id !== clientIdFilter) return false;
       if (competenceFilter && o.competence !== competenceFilter) return false;
+      if (dueMonthFilter && !o.due_date.startsWith(dueMonthFilter)) return false;
       if (statusFilter && o.status !== statusFilter) return false;
       return true;
     });
@@ -2559,7 +2561,11 @@ officeRouter.post(
 function handleRunAutomations(req: AuthedRequest, res: any) {
   const auth = req.auth!;
   const result = runFiscalAutomations(auth.user_id, auth.name);
-  res.json(result);
+  res.json({
+    ...result,
+    reference_date: new Date().toISOString().slice(0, 10),
+    reminders_dispatched: result.reminders_created,
+  });
 }
 
 officeRouter.post(

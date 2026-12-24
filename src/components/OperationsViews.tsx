@@ -166,7 +166,7 @@ export const FiscalCalendarView: React.FC<{
     setLoading(true);
     try {
       const [obList, tplList, remList, taskList, deptList, empList] = await Promise.all([
-        api.listObligations(competence),
+        api.listObligations(undefined, undefined, competence),
         api.listObligationTemplates(),
         api.listObligationReminders(),
         api.listFiscalTasks(),
@@ -179,7 +179,7 @@ export const FiscalCalendarView: React.FC<{
       setTasks(taskList);
       setDepartments(deptList);
       setEmployees(empList);
-      setCalendarMonthKey(resolveDefaultCalendarMonth(competence, obList));
+      setCalendarMonthKey(competence);
       setSelectedCalendarDate(null);
       if (deptList.length > 0 && !tplDeptId) {
         const preferred =
@@ -374,19 +374,25 @@ export const FiscalCalendarView: React.FC<{
   };
 
   const handleGenerateCompetence = async () => {
+    setRunningAuto(true);
+    setFeedback(null);
     try {
       const res = await api.generateObligations(competence);
       await loadFiscalData();
       const createdCount = res.created ?? 0;
+      const remindersCount = res.reminders_created ?? 0;
+      const tasksCount = res.tasks_created ?? 0;
       setFeedback({
         type: 'success',
-        message: `Competência ${res.competence} processada: ${createdCount} obrigação(ões) e ${res.tasks_created ?? 0} tarefa(s) gerada(s).`,
+        message: `Mês ${res.competence} sincronizado: ${createdCount} nova(s) rotina(s), ${remindersCount} lembrete(s) disparado(s) e ${tasksCount} tarefa(s) atualizada(s).`,
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof ApiError ? err.detail : 'Erro ao gerar obrigações da competência.',
+        message: err instanceof ApiError ? err.detail : 'Erro ao sincronizar rotinas do mês.',
       });
+    } finally {
+      setRunningAuto(false);
     }
   };
 
@@ -544,20 +550,12 @@ export const FiscalCalendarView: React.FC<{
               <button
                 type="button"
                 onClick={handleGenerateCompetence}
-                className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Gerar Competência</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleRunAutomations}
                 disabled={runningAuto}
+                title="Gera obrigações pendentes das regras ativas para o mês selecionado e dispara avisos de vencimento."
                 className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
               >
-                <Play className="w-3.5 h-3.5" />
-                <span>{runningAuto ? 'Executando...' : 'Executar Régua'}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${runningAuto ? 'animate-spin' : ''}`} />
+                <span>{runningAuto ? 'Sincronizando...' : 'Sincronizar Mês'}</span>
               </button>
             </>
           )}
