@@ -5,6 +5,8 @@ import {
   doesTemplateApplyToClient,
   evaluateDeadlineAutomations,
   generateObligationsForClient,
+  resolveDefaultFiscalView,
+  resolveDefaultStartView,
 } from './domain';
 
 describe('Fiscal Fase 1 — Competence Offset, Target Scope & 2-Stage Automations', () => {
@@ -167,6 +169,26 @@ describe('Fiscal Fase 1 — Competence Offset, Target Scope & 2-Stage Automation
     assert.deepEqual(
       res.reminders.map((r) => r.obligation_id),
       ['ob-tax-pub'],
+    );
+  });
+
+  it('resolves parameterized default start view and fiscal calendar view by role or explicit preference', () => {
+    // Auto defaults
+    assert.equal(resolveDefaultStartView({ role: 'employee', is_manager: false }), 'cal');
+    assert.equal(resolveDefaultFiscalView({ role: 'employee', is_manager: false }), 'calendar');
+    assert.equal(resolveDefaultStartView({ role: 'employee', is_manager: true }), 'dash');
+    assert.equal(resolveDefaultFiscalView({ role: 'employee', is_manager: true }), 'matrix');
+    assert.equal(resolveDefaultStartView({ role: 'admin', is_manager: true }), 'dash');
+    assert.equal(resolveDefaultStartView({ role: 'client_user', default_start_view: 'cal' }), 'dash');
+
+    // Explicit per-employee overrides
+    assert.equal(
+      resolveDefaultStartView({ role: 'employee', is_manager: false, default_start_view: 'reqs' }),
+      'reqs',
+    );
+    assert.equal(
+      resolveDefaultFiscalView({ role: 'admin', is_manager: true, default_fiscal_view: 'calendar' }),
+      'calendar',
     );
   });
 });

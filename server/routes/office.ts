@@ -799,6 +799,20 @@ function mapEmployeeRow(r: Record<string, unknown>): Employee {
     active: Boolean(r.active),
     is_manager: Boolean(r.is_manager),
     view_all_scope: Boolean(r.view_all_scope),
+    default_start_view:
+      r.default_start_view === 'dash' ||
+      r.default_start_view === 'cal' ||
+      r.default_start_view === 'reqs' ||
+      r.default_start_view === 'docs' ||
+      r.default_start_view === 'clients'
+        ? r.default_start_view
+        : 'auto',
+    default_fiscal_view:
+      r.default_fiscal_view === 'calendar' ||
+      r.default_fiscal_view === 'matrix' ||
+      r.default_fiscal_view === 'list'
+        ? r.default_fiscal_view
+        : 'auto',
     totp_enabled: Boolean(r.totp_enabled ?? 1),
     open_requests: Number(r.open_requests || 0),
     open_fiscal_tasks: Number(r.open_fiscal_tasks || 0),
@@ -1081,13 +1095,28 @@ officeRouter.post(
       }
 
       const viewAllScope = req.body?.view_all_scope ? 1 : 0;
+      const defaultStartView =
+        req.body?.default_start_view === 'dash' ||
+        req.body?.default_start_view === 'cal' ||
+        req.body?.default_start_view === 'reqs' ||
+        req.body?.default_start_view === 'docs' ||
+        req.body?.default_start_view === 'clients'
+          ? req.body.default_start_view
+          : 'auto';
+      const defaultFiscalView =
+        req.body?.default_fiscal_view === 'calendar' ||
+        req.body?.default_fiscal_view === 'matrix' ||
+        req.body?.default_fiscal_view === 'list'
+          ? req.body.default_fiscal_view
+          : 'auto';
 
       db.prepare(
         `INSERT INTO employees (
            id, user_id, name, email, phone, department_id, role_title,
            crc_number, crc_uf, crc_status, crc_expires_at,
-           absent, absence_reason, absence_until, max_concurrent, active, view_all_scope, last_assigned_at, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, 1, ?, NULL, ?, ?)`,
+           absent, absence_reason, absence_until, max_concurrent, active, view_all_scope,
+           default_start_view, default_fiscal_view, last_assigned_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, 1, ?, ?, ?, NULL, ?, ?)`,
       ).run(
         empId,
         userId,
@@ -1102,6 +1131,8 @@ officeRouter.post(
         crcExpiresAt,
         maxConcurrent,
         viewAllScope,
+        defaultStartView,
+        defaultFiscalView,
         iso,
         iso,
       );
@@ -1226,6 +1257,24 @@ officeRouter.put(
           ? 1
           : 0
         : Number(current.view_all_scope ?? 0);
+    const defaultStartView =
+      req.body?.default_start_view !== undefined
+        ? req.body.default_start_view === 'dash' ||
+          req.body.default_start_view === 'cal' ||
+          req.body.default_start_view === 'reqs' ||
+          req.body.default_start_view === 'docs' ||
+          req.body.default_start_view === 'clients'
+          ? req.body.default_start_view
+          : 'auto'
+        : String(current.default_start_view || 'auto');
+    const defaultFiscalView =
+      req.body?.default_fiscal_view !== undefined
+        ? req.body.default_fiscal_view === 'calendar' ||
+          req.body.default_fiscal_view === 'matrix' ||
+          req.body.default_fiscal_view === 'list'
+          ? req.body.default_fiscal_view
+          : 'auto'
+        : String(current.default_fiscal_view || 'auto');
     const maxConcurrent =
       req.body?.max_concurrent !== undefined
         ? req.body.max_concurrent !== null && req.body.max_concurrent !== ''
@@ -1268,7 +1317,8 @@ officeRouter.put(
        SET name = ?, phone = ?, department_id = ?, role_title = ?,
            crc_number = ?, crc_uf = ?, crc_status = ?, crc_expires_at = ?,
            absent = ?, absence_reason = ?, absence_until = ?,
-           active = ?, view_all_scope = ?, max_concurrent = ?, updated_at = ?
+           active = ?, view_all_scope = ?, default_start_view = ?, default_fiscal_view = ?,
+           max_concurrent = ?, updated_at = ?
        WHERE id = ?`,
     ).run(
       name,
@@ -1284,6 +1334,8 @@ officeRouter.put(
       absenceUntil,
       active,
       viewAllScope,
+      defaultStartView,
+      defaultFiscalView,
       maxConcurrent,
       iso,
       empId,

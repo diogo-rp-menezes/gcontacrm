@@ -84,6 +84,8 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
   const [absenceUntil, setAbsenceUntil] = useState('');
   const [active, setActive] = useState(true);
   const [viewAllScope, setViewAllScope] = useState(false);
+  const [defaultStartView, setDefaultStartView] = useState<'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients'>('auto');
+  const [defaultFiscalView, setDefaultFiscalView] = useState<'auto' | 'calendar' | 'matrix' | 'list'>('auto');
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -228,6 +230,8 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
     setAbsenceUntil('');
     setActive(true);
     setViewAllScope(false);
+    setDefaultStartView('auto');
+    setDefaultFiscalView('auto');
     setModalError(null);
     setShowModal(true);
   };
@@ -250,6 +254,8 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
     setAbsenceUntil(emp.absence_until || '');
     setActive(Boolean(emp.active));
     setViewAllScope(Boolean(emp.view_all_scope));
+    setDefaultStartView(emp.default_start_view || 'auto');
+    setDefaultFiscalView(emp.default_fiscal_view || 'auto');
     setModalError(null);
     setShowModal(true);
   };
@@ -288,6 +294,8 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
         crc_status: crcStatus,
         crc_expires_at: crcExpiresAt.trim() || null,
         view_all_scope: viewAllScope,
+        default_start_view: defaultStartView,
+        default_fiscal_view: defaultFiscalView,
       };
 
       if (editing) {
@@ -1122,6 +1130,50 @@ export const TeamHubView: React.FC<TeamHubViewProps> = ({
                     </p>
                   </div>
                 </label>
+              </div>
+
+              {/* Landing Screen & Default Fiscal View Preferences */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div>
+                  <label className="block font-semibold text-slate-900 dark:text-white mb-1">
+                    Tela Inicial ao Entrar
+                  </label>
+                  <select
+                    value={defaultStartView}
+                    onChange={(e) =>
+                      setDefaultStartView(
+                        e.target.value as 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients',
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="auto">Automático (Analista → Agenda / Gestor → Painel)</option>
+                    <option value="cal">Agenda Fiscal</option>
+                    <option value="dash">Painel Operacional</option>
+                    <option value="reqs">Solicitações</option>
+                    <option value="docs">Cofre de Documentos</option>
+                    <option value="clients">Carteira de Clientes</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-900 dark:text-white mb-1">
+                    Visualização Padrão da Agenda
+                  </label>
+                  <select
+                    value={defaultFiscalView}
+                    onChange={(e) =>
+                      setDefaultFiscalView(
+                        e.target.value as 'auto' | 'calendar' | 'matrix' | 'list',
+                      )
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="auto">Automático (Analista → Calendário / Gestor → Matriz)</option>
+                    <option value="calendar">Calendário Mensal</option>
+                    <option value="matrix">Matriz por Cliente</option>
+                    <option value="list">Lista Detalhada</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">

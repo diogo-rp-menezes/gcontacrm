@@ -38,6 +38,7 @@ import {
   getDefaultDepartmentFilter,
   hasUnrestrictedEmployeeScope,
   isScopedEmployee,
+  resolveDefaultStartView,
   resolveThemeIsDark,
   type ThemePreference,
 } from './lib/domain';
@@ -338,12 +339,22 @@ export default function App() {
     queryCache.clear();
     setCurrentUser(user);
     setActiveDepartmentFilter(getDefaultDepartmentFilter(user));
-    if (!preserveView) {
+    const isRootPath =
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/' || window.location.pathname === '');
+    if (!preserveView || isRootPath) {
       const openMobileInbox =
         typeof window !== 'undefined' &&
         window.innerWidth < 1024 &&
-        (window.location.pathname === '/' || window.location.pathname === '');
-      setView(openMobileInbox ? 'reqs' : 'dash');
+        isRootPath;
+      const targetView = openMobileInbox ? 'reqs' : resolveDefaultStartView(user);
+      setView(targetView);
+      if (typeof window !== 'undefined' && !preserveView) {
+        const nextPath = buildAppPath(targetView);
+        if (window.location.pathname !== nextPath) {
+          window.history.replaceState({}, '', nextPath);
+        }
+      }
     }
     realtimeClient.connect();
     loadReferenceData(user);

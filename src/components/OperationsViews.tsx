@@ -28,6 +28,7 @@ import {
   filterByDepartment,
   getDefaultDepartmentFilter,
   isScopedEmployee,
+  resolveDefaultFiscalView,
 } from '../lib/domain';
 import {
   buildMonthlyCalendarGrid,
@@ -91,7 +92,9 @@ export const FiscalCalendarView: React.FC<{
   const competenceOptions = useMemo(() => getCompetenceOptions(), []);
   const [competence, setCompetence] = useState<string>(() => getCurrentCompetence());
   const [activeTab, setActiveTab] = useState<'obligations' | 'tasks' | 'reminders' | 'templates'>('obligations');
-  const [viewMode, setViewMode] = useState<FiscalViewMode>('matrix');
+  const [viewMode, setViewMode] = useState<FiscalViewMode>(() =>
+    resolveDefaultFiscalView(currentUser),
+  );
   const [statusFilter, setStatusFilter] = useState<FiscalStatusFilter>('ALL');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | TaxCalendarScope>('ALL');
   const [deliveryModeFilter, setDeliveryModeFilter] = useState<'ALL' | ObligationDeliveryMode>('ALL');
@@ -130,6 +133,10 @@ export const FiscalCalendarView: React.FC<{
   const [localDeptFilter, setLocalDeptFilter] = useState<string>(
     () => departmentFilter ?? getDefaultDepartmentFilter(currentUser),
   );
+
+  useEffect(() => {
+    setViewMode(resolveDefaultFiscalView(currentUser));
+  }, [currentUser.user_id, currentUser.role, currentUser.is_manager, currentUser.default_fiscal_view]);
 
   useEffect(() => {
     if (departmentFilter !== undefined) {
@@ -938,6 +945,7 @@ export const FiscalCalendarView: React.FC<{
               }
               onStatusChange={(ob, next) => void handleStatusChange(ob, next)}
               onSendReminder={(ob) => void handleSendManualReminder(ob)}
+              onExecute={(ob) => setExecuteTarget(ob)}
             />
           ) : (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">

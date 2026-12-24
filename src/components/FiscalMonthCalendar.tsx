@@ -6,6 +6,8 @@ import {
   ChevronRight,
   Clock,
   Mail,
+  Paperclip,
+  RefreshCw,
   RotateCcw,
 } from 'lucide-react';
 import type { MonthlyCalendarGrid } from '../lib/fiscalSchedule';
@@ -24,6 +26,7 @@ interface FiscalMonthCalendarProps {
   onToggleSelectGroup: (ids: string[]) => void;
   onStatusChange: (ob: Obligation, status: 'pending' | 'done') => void;
   onSendReminder: (ob: Obligation) => void;
+  onExecute?: (ob: Obligation) => void;
 }
 
 const WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -47,6 +50,7 @@ export const FiscalMonthCalendar: React.FC<FiscalMonthCalendarProps> = ({
   onToggleSelectGroup,
   onStatusChange,
   onSendReminder,
+  onExecute,
 }) => {
   const activeDay =
     grid.days.find((d) => d.dateIso === selectedDateIso) ||
@@ -268,18 +272,49 @@ export const FiscalMonthCalendar: React.FC<FiscalMonthCalendarProps> = ({
                   </div>
 
                   {!isClient && (
-                    <div className="flex items-center gap-2 pl-6">
+                    <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                      {onExecute && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onExecute(ob)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                            ob.published_to_client_at
+                              ? 'border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              : ob.delivery_mode === 'client_tax' || ob.delivery_mode === 'client_doc'
+                                ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {ob.published_to_client_at ? (
+                            <RefreshCw className="w-3 h-3" />
+                          ) : ob.delivery_mode === 'client_tax' || ob.delivery_mode === 'client_doc' ? (
+                            <Paperclip className="w-3 h-3" />
+                          ) : (
+                            <CheckCircle2 className="w-3 h-3" />
+                          )}
+                          <span>
+                            {ob.published_to_client_at
+                              ? 'Retificar'
+                              : ob.delivery_mode === 'client_tax' || ob.delivery_mode === 'client_doc'
+                                ? 'Anexar & Enviar'
+                                : 'Executar / Baixar'}
+                          </span>
+                        </button>
+                      )}
                       {ob.status !== 'done' ? (
                         <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onStatusChange(ob, 'done')}
-                            className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Baixar</span>
-                          </button>
+                          {!onExecute && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onStatusChange(ob, 'done')}
+                              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Baixar</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}

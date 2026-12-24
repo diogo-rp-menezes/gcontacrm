@@ -676,6 +676,8 @@ export function initSchema(): void {
   ensureColumn('departments', 'color', "TEXT NOT NULL DEFAULT 'amber'");
   ensureColumn('departments', 'sla_target_pct', 'INTEGER NOT NULL DEFAULT 90');
   ensureColumn('employees', 'view_all_scope', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('employees', 'default_start_view', "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn('employees', 'default_fiscal_view', "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn('employees', 'phone', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('employees', 'role_title', "TEXT NOT NULL DEFAULT 'Analista Contábil'");
   ensureColumn('employees', 'crc_number', 'TEXT');
@@ -1127,6 +1129,8 @@ export interface AuthContext {
   role: UserRole;
   is_manager: boolean;
   view_all_scope: boolean;
+  default_start_view: 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
+  default_fiscal_view: 'auto' | 'calendar' | 'matrix' | 'list';
   employee_id: string | null;
   department_id: string | null;
   client_id: string | null;
@@ -1151,8 +1155,19 @@ export function getAuthContextByUserId(userId: string): AuthContext | null {
   if (!user || user.status !== 'active') return null;
 
   const emp = db
-    .prepare(`SELECT id, department_id, view_all_scope FROM employees WHERE user_id = ? AND active = 1`)
-    .get(user.id) as { id: string; department_id: string | null; view_all_scope: number } | undefined;
+    .prepare(
+      `SELECT id, department_id, view_all_scope, default_start_view, default_fiscal_view
+       FROM employees WHERE user_id = ? AND active = 1`,
+    )
+    .get(user.id) as
+    | {
+        id: string;
+        department_id: string | null;
+        view_all_scope: number;
+        default_start_view?: string | null;
+        default_fiscal_view?: string | null;
+      }
+    | undefined;
 
   const isManager = emp
     ? Boolean(
@@ -1174,6 +1189,20 @@ export function getAuthContextByUserId(userId: string): AuthContext | null {
     role: user.role,
     is_manager: isManager,
     view_all_scope: Boolean(emp?.view_all_scope),
+    default_start_view:
+      emp?.default_start_view === 'dash' ||
+      emp?.default_start_view === 'cal' ||
+      emp?.default_start_view === 'reqs' ||
+      emp?.default_start_view === 'docs' ||
+      emp?.default_start_view === 'clients'
+        ? emp.default_start_view
+        : 'auto',
+    default_fiscal_view:
+      emp?.default_fiscal_view === 'calendar' ||
+      emp?.default_fiscal_view === 'matrix' ||
+      emp?.default_fiscal_view === 'list'
+        ? emp.default_fiscal_view
+        : 'auto',
     employee_id: emp?.id ?? null,
     department_id: emp?.department_id ?? null,
     client_id: cli?.client_id ?? null,

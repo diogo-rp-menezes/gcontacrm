@@ -11,6 +11,8 @@ export type ObligationStatus = 'pending' | 'done' | 'late';
 export type ObligationFrequency = 'monthly' | 'quarterly' | 'yearly' | 'once';
 export type ObligationDeliveryMode = 'internal' | 'client_tax' | 'client_doc';
 export type ObligationTargetScope = 'by_regime' | 'selected_clients';
+export type EmployeeStartView = 'auto' | 'dash' | 'cal' | 'reqs' | 'docs' | 'clients';
+export type FiscalDefaultView = 'auto' | 'calendar' | 'matrix' | 'list';
 export type BusinessDayAdjust = 'none' | 'previous' | 'next';
 export type ShareRole = 'reader' | 'writer';
 
@@ -23,6 +25,8 @@ export interface Me {
   employee_id: string | null;
   department_id?: string | null;
   view_all_scope?: boolean;
+  default_start_view?: EmployeeStartView;
+  default_fiscal_view?: FiscalDefaultView;
   client_id: string | null;
   client_name?: string | null;
   totp_enabled: boolean;
@@ -880,6 +884,8 @@ export interface Employee {
   active: boolean;
   is_manager: boolean;
   view_all_scope?: boolean;
+  default_start_view?: EmployeeStartView;
+  default_fiscal_view?: FiscalDefaultView;
   totp_enabled?: boolean;
   open_requests: number;
   open_fiscal_tasks?: number;

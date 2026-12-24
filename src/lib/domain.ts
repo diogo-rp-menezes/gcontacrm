@@ -1324,3 +1324,47 @@ export function filterClientsByDepartment<
     c.assignments.some((a) => a.department_id === departmentFilter),
   );
 }
+
+/**
+ * Resolves the default landing screen for a user on login / root visit.
+ * - Client users always land on the unified Client Portal ('dash').
+ * - Office users respect explicit `default_start_view` if configured.
+ * - Under 'auto': admins and department managers land on 'dash' (Painel Operacional),
+ *   while analysts ('employee' without manager role) land directly on 'cal' (Agenda Fiscal).
+ */
+export function resolveDefaultStartView(user: {
+  role?: string;
+  is_manager?: boolean;
+  default_start_view?: string | null;
+}): 'dash' | 'cal' | 'reqs' | 'docs' | 'clients' {
+  if (user.role === 'client_user') return 'dash';
+  const pref = user.default_start_view;
+  if (pref === 'dash' || pref === 'cal' || pref === 'reqs' || pref === 'docs' || pref === 'clients') {
+    return pref;
+  }
+  if (user.role === 'employee' && !user.is_manager) {
+    return 'cal';
+  }
+  return 'dash';
+}
+
+/**
+ * Resolves the default view mode inside Agenda Fiscal ('calendar' | 'matrix' | 'list').
+ * - Respects explicit `default_fiscal_view` when configured.
+ * - Under 'auto': analysts default to 'calendar' (daily/weekly due-date focus),
+ *   while admins/managers default to 'matrix'.
+ */
+export function resolveDefaultFiscalView(user: {
+  role?: string;
+  is_manager?: boolean;
+  default_fiscal_view?: string | null;
+}): 'calendar' | 'matrix' | 'list' {
+  const pref = user.default_fiscal_view;
+  if (pref === 'calendar' || pref === 'matrix' || pref === 'list') {
+    return pref;
+  }
+  if (user.role === 'employee' && !user.is_manager) {
+    return 'calendar';
+  }
+  return 'matrix';
+}
