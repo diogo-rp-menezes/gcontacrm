@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  FileCode2,
   FileText,
   FolderOpen,
   Lock,
@@ -12,6 +13,7 @@ import {
 import type {
   Client,
   Department,
+  DocumentModel,
   ObligationDeliveryMode,
   ObligationFrequency,
   ObligationScope,
@@ -100,6 +102,32 @@ export const ObligationRuleModal: React.FC<ObligationRuleModalProps> = ({
   const [vaultFolderName, setVaultFolderName] = useState(
     editingTemplate?.vault_folder_name || '',
   );
+  const [docModels, setDocModels] = useState<DocumentModel[]>([]);
+  const [linkedModelId, setLinkedModelId] = useState<string>('');
+  const [initialLinkedModelId, setInitialLinkedModelId] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .listDocumentModels()
+      .then((list) => {
+        if (!active) return;
+        setDocModels(list);
+        if (editingTemplate) {
+          const current = list.find((m) => m.linked_template_id === editingTemplate.id);
+          if (current) {
+            setLinkedModelId(current.id);
+            setInitialLinkedModelId(current.id);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore if unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [editingTemplate]);
   const [autoTaskDays, setAutoTaskDays] = useState<number>(
     editingTemplate?.auto_task_days_before ?? 7,
   );
@@ -226,13 +254,30 @@ export const ObligationRuleModal: React.FC<ObligationRuleModalProps> = ({
         client_reminder_days_before: clientReminderDays,
       };
 
+      let savedTemplate: ObligationTemplate;
       if (editingTemplate) {
-        await api.updateObligationTemplate(editingTemplate.id, payload);
-        onSaved(`Regra ${payload.code} atualizada com sucesso.`);
+        savedTemplate = await api.updateObligationTemplate(editingTemplate.id, payload);
       } else {
-        await api.createObligationTemplate(payload);
-        onSaved(`Regra recorrente ${payload.code} criada e sincronizada na competência.`);
+        savedTemplate = await api.createObligationTemplate(payload);
       }
+
+      // Sync bidirectional link with Document Model (Smart Inbox auto-matching)
+      if (initialLinkedModelId && initialLinkedModelId !== linkedModelId) {
+        await api
+          .updateDocumentModel(initialLinkedModelId, { linked_template_id: null })
+          .catch(() => {});
+      }
+      if (linkedModelId && deliveryMode !== 'internal') {
+        await api
+          .updateDocumentModel(linkedModelId, { linked_template_id: savedTemplate.id })
+          .catch(() => {});
+      }
+
+      onSaved(
+        editingTemplate
+          ? `Regra ${payload.code} atualizada com sucesso.`
+          : `Regra recorrente ${payload.code} criada e sincronizada na competência.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar configuração.');
     } finally {
@@ -584,8 +629,39 @@ export const ObligationRuleModal: React.FC<ObligationRuleModalProps> = ({
                 )}
               </div>
 
-              {/* Vault Folder & 2-Stage Automation */}
+              {/* Linked Document Model (Smart Inbox Auto-Match) + Vault Folder & 2-Stage Automation */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {deliveryMode !== 'internal' && (
+                  <div className="sm:col-span-3">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1">
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      <span>Modelo de Documento Vinculado (Baixa Automática na Caixa de Entrada)</span>
+                    </label>
+                    <select
+                      value={linkedModelId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setLinkedModelId(nextId);
+                        const chosen = docModels.find((m) => m.id === nextId);
+                        if (chosen?.vault_folder_name && !vaultFolderName.trim()) {
+                          setVaultFolderName(chosen.vault_folder_name);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-amber-500/5 dark:bg-slate-950 border border-amber-500/40 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="">Nenhum (baixa e anexo manual pela equipe)</option>
+                      {docModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} — {m.name}
+                          {m.linked_template_code && m.linked_template_id !== editingTemplate?.id
+                            ? ` (atualmente em ${m.linked_template_code})`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="sm:col-span-3">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Pasta padrão no Cofre do Cliente (opcional)
