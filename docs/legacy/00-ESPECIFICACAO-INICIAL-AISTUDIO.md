@@ -1,3 +1,8 @@
+> **[DOCUMENTO LEGADO — ARQUIVO HISTÓRICO]**
+> - **O que era**: Especificação original gerada no AI Studio prevendo NestJS, PostgreSQL, Redis/BullMQ e dependência do Google Workspace (OIDC, Drive, Chat, Meet). Ficava originalmente em `public/assets/aistudio/`.
+> - **Por que mudou**: Para eliminar custos e dependências obrigatórias de terceiros, o ContaCRM foi consolidado em uma arquitetura **100% Nativa** (Express + SQLite WAL + WebSocket/WebRTC + Cofre próprio + `pdfjs-dist`).
+> - **O que virou**: Substituído por [docs/01-DOCUMENTACAO-TECNICA.md](../01-DOCUMENTACAO-TECNICA.md).
+
 # ContaCRM – Modelo de dados e API REST v1
 
 Especificação técnica do backend para o MVP web e o futuro app mobile, derivada do protótipo.
